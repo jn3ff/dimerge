@@ -3,12 +3,13 @@
 ## How to use
 
 1. Clone this repo
-2. Download a dump of your data from Twitter/X
-2. From that folder, move tweets.js into data/
-3. To just run the entire pipeline (expensive!) do ```cargo run --release -- --stage full```
+2. You will need to have claude cli installed & auth'd https://code.claude.com/docs/en/overview
+3. Download a dump of your data from Twitter/X
+4. From that folder, move tweets.js into data/
+5. To just run the entire pipeline (expensive!) do ```cargo run --release -- --stage full```
   - I recommend making a subset with --since
   - for more options, read below
-4. Run the viewer app to explore
+6. Run the viewer app to explore
 ```bash
 cargo build --bin viewer --release
 ./target/release/viewer --output output --port 3002
