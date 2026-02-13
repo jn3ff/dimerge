@@ -114,6 +114,7 @@ pub enum TreeNode {
 }
 
 impl TreeNode {
+    #[cfg(test)]
     pub fn id(&self) -> &str {
         match self {
             TreeNode::Leaf { id, .. } => id,

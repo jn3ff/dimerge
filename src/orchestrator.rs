@@ -187,8 +187,6 @@ impl Pipeline {
             let dir = analyzed_dir.clone();
             let p_dir = partial_dir.clone();
             let done = done_count.clone();
-            let total = total;
-
             let handle = tokio::spawn(async move {
                 let id = record.id.clone();
                 trace!(tweet_id = %id, "waiting for semaphore permit");
@@ -491,7 +489,7 @@ impl Pipeline {
         while !tree.is_complete() {
             round += 1;
             let level_size = tree.current_level.len();
-            let target_size = (level_size + 1) / 2;
+            let target_size = level_size.div_ceil(2);
             info!(
                 round = round,
                 level_size = level_size,
@@ -555,7 +553,7 @@ impl Pipeline {
                         error!(round = round, error = %e, "merge pair failed, saving checkpoint and bailing");
                         let json = serde_json::to_string_pretty(&tree)?;
                         atomic_write(&tree_path, json.as_bytes())?;
-                        return Err(e.into());
+                        return Err(e);
                     }
                 }
             }

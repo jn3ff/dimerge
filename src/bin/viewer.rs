@@ -221,18 +221,17 @@ fn load_tree(base: &PathBuf) -> Option<MergeTree> {
     if let Ok(entries) = fs::read_dir(base) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                if name.starts_with("tree") && name.ends_with(".json") && name != "tree.json" {
-                    if let Ok(data) = fs::read_to_string(&path) {
-                        match serde_json::from_str::<MergeTree>(&data) {
-                            Ok(tree) => {
-                                eprintln!("Loaded tree from {}", path.display());
-                                return Some(tree);
-                            }
-                            Err(e) => {
-                                eprintln!("Warning: failed to parse {}: {e}", path.display())
-                            }
-                        }
+            if let Some(name) = path.file_name().and_then(|n| n.to_str())
+                && name.starts_with("tree") && name.ends_with(".json") && name != "tree.json"
+                && let Ok(data) = fs::read_to_string(&path)
+            {
+                match serde_json::from_str::<MergeTree>(&data) {
+                    Ok(tree) => {
+                        eprintln!("Loaded tree from {}", path.display());
+                        return Some(tree);
+                    }
+                    Err(e) => {
+                        eprintln!("Warning: failed to parse {}: {e}", path.display())
                     }
                 }
             }
@@ -251,14 +250,14 @@ fn load_analyzed(dir: &PathBuf) -> HashMap<String, AnalyzedRecord> {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().is_some_and(|e| e == "json") && entry.file_type().is_ok_and(|ft| ft.is_file()) {
-            if let Ok(data) = fs::read_to_string(&path) {
-                match serde_json::from_str::<AnalyzedRecord>(&data) {
-                    Ok(rec) => {
-                        map.insert(rec.id.clone(), rec);
-                    }
-                    Err(e) => eprintln!("Warning: failed to parse {}: {e}", path.display()),
+        if path.extension().is_some_and(|e| e == "json") && entry.file_type().is_ok_and(|ft| ft.is_file())
+            && let Ok(data) = fs::read_to_string(&path)
+        {
+            match serde_json::from_str::<AnalyzedRecord>(&data) {
+                Ok(rec) => {
+                    map.insert(rec.id.clone(), rec);
                 }
+                Err(e) => eprintln!("Warning: failed to parse {}: {e}", path.display()),
             }
         }
     }
@@ -273,14 +272,14 @@ fn load_extracted(dir: &PathBuf) -> HashMap<String, ExtractedRecord> {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().is_some_and(|e| e == "json") && entry.file_type().is_ok_and(|ft| ft.is_file()) {
-            if let Ok(data) = fs::read_to_string(&path) {
-                match serde_json::from_str::<ExtractedRecord>(&data) {
-                    Ok(rec) => {
-                        map.insert(rec.id.clone(), rec);
-                    }
-                    Err(e) => eprintln!("Warning: failed to parse {}: {e}", path.display()),
+        if path.extension().is_some_and(|e| e == "json") && entry.file_type().is_ok_and(|ft| ft.is_file())
+            && let Ok(data) = fs::read_to_string(&path)
+        {
+            match serde_json::from_str::<ExtractedRecord>(&data) {
+                Ok(rec) => {
+                    map.insert(rec.id.clone(), rec);
                 }
+                Err(e) => eprintln!("Warning: failed to parse {}: {e}", path.display()),
             }
         }
         // Also scan subdirectories (e.g. partial-*)
@@ -297,14 +296,14 @@ fn load_extracted_subdir(dir: &PathBuf, map: &mut HashMap<String, ExtractedRecor
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().is_some_and(|e| e == "json") {
-            if let Ok(data) = fs::read_to_string(&path) {
-                match serde_json::from_str::<ExtractedRecord>(&data) {
-                    Ok(rec) => {
-                        map.insert(rec.id.clone(), rec);
-                    }
-                    Err(e) => eprintln!("Warning: failed to parse {}: {e}", path.display()),
+        if path.extension().is_some_and(|e| e == "json")
+            && let Ok(data) = fs::read_to_string(&path)
+        {
+            match serde_json::from_str::<ExtractedRecord>(&data) {
+                Ok(rec) => {
+                    map.insert(rec.id.clone(), rec);
                 }
+                Err(e) => eprintln!("Warning: failed to parse {}: {e}", path.display()),
             }
         }
     }

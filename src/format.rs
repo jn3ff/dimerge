@@ -199,10 +199,10 @@ fn detect_screen_name(tweets: &HashMap<String, RawTweet>) -> String {
         if let (Some(screen_name), Some(parent_id)) = (
             &tweet.in_reply_to_screen_name,
             &tweet.in_reply_to_status_id_str,
-        ) {
-            if tweets.contains_key(parent_id) {
-                *counts.entry(screen_name.clone()).or_default() += 1;
-            }
+        )
+            && tweets.contains_key(parent_id)
+        {
+            *counts.entry(screen_name.clone()).or_default() += 1;
         }
     }
 
@@ -232,15 +232,10 @@ fn parse_twitter_date(s: &str) -> chrono::DateTime<chrono::Utc> {
 }
 
 /// Log cost estimates for different models.
-#[allow(clippy::cast_precision_loss)]
 pub fn print_cost_estimate(record_count: usize) {
     let analysis_input_per_tweet = 2500u64;
     let analysis_output_per_tweet = 1500u64;
-    let merge_count = if record_count > 1 {
-        record_count - 1
-    } else {
-        0
-    };
+    let merge_count = record_count.saturating_sub(1);
     let merge_input_per = 2000u64;
     let merge_output_per = 500u64;
 
