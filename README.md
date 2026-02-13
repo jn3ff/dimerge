@@ -31,9 +31,17 @@ cargo run --release -- --stage full
 
 # Or run individually
 cargo run --release -- --stage format
-cargo run --release -- --stage analysis
-cargo run --release -- --stage extract
-cargo run --release -- --stage merge
+cargo run --release -- --stage analysis -j 10
+cargo run --release -- --stage extract -j 10
+cargo run --release -- --stage merge --merge-mode halfway
+
+# Partial pipeline: only tweets from a date onward
+cargo run --release -- --stage analysis --since 2024-06-01 -j 10
+cargo run --release -- --stage extract --partial partial-2024-06-01 -j 10
+cargo run --release -- --stage merge --partial partial-2024-06-01 --merge-mode halfway
+
+# Full pipeline with date filter (auto-derives --partial from --since)
+cargo run --release -- --stage full --since 2024-06-01 -j 10
 ```
 
 ### Options
@@ -45,6 +53,9 @@ cargo run --release -- --stage merge
 | `-j, --concurrency` | Max concurrent LLM calls | `5` |
 | `-d, --data` | Path to `tweets.js` | `data/tweets.js` |
 | `-o, --output` | Output directory | `output` |
+| `--since` | Only analyze tweets on or after this date (YYYY-MM-DD) | — |
+| `--partial` | Use a subfolder of `analyzed/`/`extracted/` (e.g. `partial-2024-06-01`) | — |
+| `--merge-mode` | Pairing strategy: `proximal`, `halfway`, or `out-to-in` | `proximal` |
 
 ## Pipeline
 
