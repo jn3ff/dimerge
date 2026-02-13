@@ -1,0 +1,1343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tweet Analysis Explorer</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<style>
+  :root {
+    --bg: #1a1a2e;
+    --bg-surface: #16213e;
+    --bg-card: #0f3460;
+    --bg-hover: #1a3a6a;
+    --bg-active: #244a7a;
+    --text: #e0e0e0;
+    --text-dim: #8899aa;
+    --text-bright: #ffffff;
+    --accent: #e94560;
+    --accent-dim: #c23152;
+    --border: #2a3a5e;
+    --good: #4ecca3;
+    --bad: #e94560;
+    --tab-bg: #0d1b36;
+    --search-bg: #0f1a30;
+    --scrollbar: #2a3a5e;
+    --scrollbar-thumb: #4a5a7e;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', 'JetBrains Mono', monospace;
+    background: var(--bg);
+    color: var(--text);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  ::-webkit-scrollbar { width: 8px; }
+  ::-webkit-scrollbar-track { background: var(--bg-surface); }
+  ::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 4px; }
+
+  /* Top bar */
+  .topbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 16px;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+
+  .topbar h1 {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--accent);
+    white-space: nowrap;
+  }
+
+  /* Mode toggle */
+  .mode-toggle {
+    display: flex;
+    background: var(--tab-bg);
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .mode-btn {
+    padding: 4px 12px;
+    font-size: 12px;
+    font-family: inherit;
+    background: transparent;
+    color: var(--text-dim);
+    border: none;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .mode-btn:hover { color: var(--text); background: var(--bg-hover); }
+  .mode-btn.active { color: var(--accent); background: var(--bg-active); }
+
+  #search {
+    flex: 1;
+    max-width: 400px;
+    padding: 6px 12px;
+    background: var(--search-bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--text);
+    font-family: inherit;
+    font-size: 13px;
+    outline: none;
+  }
+  #search:focus { border-color: var(--accent); }
+  #search::placeholder { color: var(--text-dim); }
+
+  #result-count {
+    font-size: 12px;
+    color: var(--text-dim);
+    white-space: nowrap;
+  }
+
+  .filter-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+  }
+
+  .filter-group label {
+    font-size: 12px;
+    color: var(--text-dim);
+  }
+
+  #filter {
+    padding: 4px 8px;
+    background: var(--search-bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--text);
+    font-family: inherit;
+    font-size: 12px;
+  }
+
+  .kbd {
+    font-size: 10px;
+    color: var(--text-dim);
+    background: var(--tab-bg);
+    padding: 2px 5px;
+    border-radius: 3px;
+    border: 1px solid var(--border);
+  }
+
+  /* Main layout */
+  .main {
+    display: flex;
+    flex: 1;
+    overflow: hidden;
+  }
+
+  /* Sidebar */
+  .sidebar {
+    width: 340px;
+    min-width: 260px;
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-surface);
+    flex-shrink: 0;
+  }
+
+  .sidebar-header {
+    padding: 8px 12px;
+    font-size: 11px;
+    color: var(--text-dim);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .entry-list {
+    flex: 1;
+    overflow-y: auto;
+  }
+
+  .entry-item {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+    transition: background 0.1s;
+  }
+  .entry-item:hover { background: var(--bg-hover); }
+  .entry-item.active { background: var(--bg-active); }
+
+  .entry-item .timestamp {
+    font-size: 11px;
+    color: var(--text-dim);
+    margin-bottom: 2px;
+  }
+
+  .entry-item .preview {
+    font-size: 12px;
+    color: var(--text);
+    line-height: 1.4;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .entry-item .badges {
+    display: flex;
+    gap: 6px;
+    margin-top: 4px;
+  }
+
+  .badge {
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 3px;
+    font-weight: 600;
+  }
+  .badge.good { background: var(--good); color: #111; }
+  .badge.bad { background: var(--bad); color: #fff; }
+  .badge.meaningful { background: #3a506b; color: var(--text); }
+  .badge.extracted { background: #4a3060; color: #d0a0f0; }
+  .badge.search-match { background: #705020; color: #ffd080; }
+
+  /* Content area */
+  .content {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .tabs {
+    display: flex;
+    background: var(--tab-bg);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+
+  .tab {
+    padding: 8px 16px;
+    font-size: 12px;
+    cursor: pointer;
+    color: var(--text-dim);
+    border-bottom: 2px solid transparent;
+    transition: all 0.15s;
+    white-space: nowrap;
+  }
+  .tab:hover { color: var(--text); background: var(--bg-hover); }
+  .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .tab .tab-key { font-size: 10px; color: var(--text-dim); margin-right: 4px; }
+
+  .tab-content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 24px 32px;
+  }
+
+  .tab-content .empty {
+    color: var(--text-dim);
+    font-style: italic;
+    text-align: center;
+    margin-top: 100px;
+  }
+
+  .section-block {
+    margin-bottom: 32px;
+  }
+  .section-block:last-child { margin-bottom: 0; }
+
+  .section-label {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--accent);
+    padding-bottom: 6px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  /* Markdown rendering */
+  .md-content { line-height: 1.7; font-size: 14px; }
+  .md-content h1 { font-size: 20px; color: var(--text-bright); margin: 16px 0 8px; }
+  .md-content h2 { font-size: 17px; color: var(--text-bright); margin: 14px 0 6px; }
+  .md-content h3 { font-size: 15px; color: var(--text-bright); margin: 12px 0 4px; }
+  .md-content p { margin: 8px 0; }
+  .md-content strong { color: var(--text-bright); }
+  .md-content em { color: #c0c8d8; }
+  .md-content ul, .md-content ol { margin: 8px 0; padding-left: 24px; }
+  .md-content li { margin: 4px 0; }
+  .md-content blockquote {
+    border-left: 3px solid var(--accent);
+    padding-left: 12px;
+    color: var(--text-dim);
+    margin: 8px 0;
+  }
+  .md-content code {
+    background: var(--tab-bg);
+    padding: 2px 5px;
+    border-radius: 3px;
+    font-size: 13px;
+  }
+
+  /* Tweet content display */
+  .tweet-display {
+    max-width: 700px;
+  }
+  .tweet-display .tweet-text {
+    font-size: 16px;
+    line-height: 1.6;
+    color: var(--text-bright);
+    white-space: pre-wrap;
+    margin: 16px 0;
+    padding: 16px;
+    background: var(--bg-card);
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+  .tweet-display .meta {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    font-size: 13px;
+    color: var(--text-dim);
+  }
+
+  /* ========== Tree Explorer Mode ========== */
+
+  /* Mode visibility */
+  body.mode-tree #tweets-view { display: none !important; }
+  body.mode-tree .tweets-only { display: none !important; }
+  body.mode-tweets #tree-view { display: none !important; }
+
+  /* Tree sidebar */
+  .tree-sidebar {
+    width: 420px;
+    min-width: 320px;
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-surface);
+    flex-shrink: 0;
+  }
+
+  .tree-sidebar-header {
+    padding: 8px 12px;
+    font-size: 11px;
+    color: var(--text-dim);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .tree-status {
+    font-size: 10px;
+    padding: 2px 8px;
+    border-radius: 3px;
+    font-weight: 600;
+  }
+  .tree-status.complete { background: var(--good); color: #111; }
+  .tree-status.merging { background: #705020; color: #ffd080; }
+
+  .tree-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 4px 0;
+  }
+
+  /* Tree node rows */
+  .tree-node-row {
+    display: flex;
+    align-items: center;
+    padding: 5px 10px;
+    cursor: pointer;
+    transition: background 0.1s;
+    gap: 6px;
+    border-left: 3px solid transparent;
+  }
+  .tree-node-row:hover { background: var(--bg-hover); }
+  .tree-node-row.active {
+    background: var(--bg-active);
+    border-left-color: var(--accent);
+  }
+  .tree-node-row.ancestor {
+    border-left-color: var(--accent-dim);
+  }
+
+  .tree-indent {
+    flex-shrink: 0;
+  }
+
+  .tree-toggle {
+    width: 16px;
+    text-align: center;
+    font-size: 10px;
+    color: var(--text-dim);
+    flex-shrink: 0;
+    user-select: none;
+  }
+  .tree-node-row:hover .tree-toggle { color: var(--text); }
+
+  .tree-type {
+    font-size: 9px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 2px;
+    flex-shrink: 0;
+    letter-spacing: 0.5px;
+  }
+  .tree-type.merge { background: #1e3a5f; color: #6090c0; }
+  .tree-type.leaf { background: #1e3f2e; color: var(--good); }
+  .tree-type.frontier { background: #4a3060; color: #d0a0f0; }
+
+  .tree-label {
+    font-size: 12px;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+    line-height: 1.3;
+  }
+
+  .tree-leaf-date {
+    font-size: 10px;
+    color: var(--text-dim);
+    flex-shrink: 0;
+    margin-left: 4px;
+  }
+
+  /* Depth guide lines */
+  .tree-guide {
+    display: inline-block;
+    width: 18px;
+    height: 100%;
+    border-left: 1px solid var(--border);
+    margin-left: 7px;
+    flex-shrink: 0;
+  }
+
+  /* Tree content panel */
+  .tree-content {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .tree-breadcrumb {
+    padding: 8px 16px;
+    font-size: 11px;
+    color: var(--text-dim);
+    background: var(--tab-bg);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+  }
+
+  .tree-breadcrumb .crumb {
+    cursor: pointer;
+    color: var(--text-dim);
+    transition: color 0.1s;
+  }
+  .tree-breadcrumb .crumb:hover { color: var(--accent); }
+  .tree-breadcrumb .crumb.current { color: var(--text-bright); cursor: default; }
+  .tree-breadcrumb .sep { color: var(--border); margin: 0 2px; }
+
+  .tree-node-content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 24px 32px;
+  }
+
+  .tree-node-meta {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    margin-bottom: 16px;
+    font-size: 12px;
+    color: var(--text-dim);
+    flex-wrap: wrap;
+  }
+
+  .tree-node-meta .node-id {
+    font-size: 10px;
+    color: var(--text-dim);
+    opacity: 0.6;
+  }
+
+  .tree-leaf-tweet {
+    margin-bottom: 24px;
+    padding: 12px 16px;
+    background: var(--bg-card);
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+  .tree-leaf-tweet .tweet-label {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--accent);
+    margin-bottom: 8px;
+  }
+  .tree-leaf-tweet .tweet-text {
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--text-bright);
+    white-space: pre-wrap;
+  }
+  .tree-leaf-tweet .tweet-actions {
+    margin-top: 10px;
+  }
+  .tree-leaf-tweet .tweet-actions a {
+    font-size: 11px;
+    color: var(--accent);
+    cursor: pointer;
+    text-decoration: none;
+  }
+  .tree-leaf-tweet .tweet-actions a:hover { text-decoration: underline; }
+
+  .tree-children-info {
+    font-size: 12px;
+    color: var(--text-dim);
+    margin-bottom: 16px;
+    padding: 8px 12px;
+    background: var(--tab-bg);
+    border-radius: 4px;
+    border: 1px solid var(--border);
+  }
+  .tree-children-info a {
+    color: var(--accent);
+    cursor: pointer;
+    text-decoration: none;
+  }
+  .tree-children-info a:hover { text-decoration: underline; }
+</style>
+</head>
+<body class="mode-tweets">
+
+<div class="topbar">
+  <h1>Tweet Analysis Explorer</h1>
+  <div class="mode-toggle" id="mode-toggle" style="display:none">
+    <button class="mode-btn active" data-mode="tweets">Tweets</button>
+    <button class="mode-btn" data-mode="tree">Tree</button>
+  </div>
+  <input type="text" id="search" class="tweets-only" placeholder="Search all fields... ( / )" autocomplete="off">
+  <span id="result-count" class="tweets-only"></span>
+  <div class="filter-group tweets-only">
+    <label>Show:</label>
+    <select id="filter">
+      <option value="all">All</option>
+      <option value="meaningful">Meaningful</option>
+      <option value="extracted">Extracted</option>
+      <option value="good">Classified Good</option>
+      <option value="bad">Classified Bad</option>
+    </select>
+  </div>
+  <span class="kbd" title="Arrow keys navigate, 1-5 toggle sections, / focuses search, t toggles mode">?:keys</span>
+</div>
+
+<div class="main" id="tweets-view">
+  <div class="sidebar">
+    <div class="sidebar-header">
+      <span id="entry-count">Loading...</span>
+      <span id="showing-count"></span>
+    </div>
+    <div class="entry-list" id="entry-list"></div>
+  </div>
+
+  <div class="content">
+    <div class="tabs" id="tabs">
+      <div class="tab active" data-tab="tweet"><span class="tab-key">1</span>Tweet</div>
+      <div class="tab" data-tab="good"><span class="tab-key">2</span>Good</div>
+      <div class="tab" data-tab="bad"><span class="tab-key">3</span>Bad</div>
+      <div class="tab" data-tab="synthesis"><span class="tab-key">4</span>Synthesis</div>
+      <div class="tab" data-tab="cleaned"><span class="tab-key">5</span>Cleaned</div>
+    </div>
+    <div class="tab-content" id="tab-content">
+      <div class="empty">Select an entry from the sidebar to begin</div>
+    </div>
+  </div>
+</div>
+
+<div class="main" id="tree-view" style="display:none">
+  <div class="tree-sidebar">
+    <div class="tree-sidebar-header">
+      <span id="tree-stats">Loading tree...</span>
+      <span id="tree-status"></span>
+    </div>
+    <div class="tree-list" id="tree-list"></div>
+  </div>
+
+  <div class="tree-content">
+    <div class="tree-breadcrumb" id="tree-breadcrumb"></div>
+    <div class="tree-node-content" id="tree-node-content">
+      <div class="empty">Select a node from the tree to view its synthesis</div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ==================== Tweet Mode State ====================
+const state = {
+  entries: [],
+  filtered: [],
+  searchResults: null,
+  selectedId: null,
+  selectedEntry: null,
+  activeTabs: new Set(['tweet']),
+  selectedIndex: -1,
+};
+
+// ==================== Tree Mode State ====================
+const treeState = {
+  loaded: false,
+  nodes: {},
+  root: null,
+  currentLevel: [],
+  leafCount: 0,
+  mergeCount: 0,
+  expanded: new Set(),
+  selectedId: null,
+  parentMap: {},
+  visibleNodes: [],
+  selectedVisibleIndex: -1,
+};
+
+let currentMode = 'tweets';
+
+// ==================== Init ====================
+async function init() {
+  const resp = await fetch('/api/entries');
+  state.entries = await resp.json();
+  applyFilter();
+  document.getElementById('entry-count').textContent = `${state.entries.length} entries`;
+
+  // Try loading tree data
+  try {
+    const treeResp = await fetch('/api/tree');
+    if (treeResp.ok) {
+      const treeData = await treeResp.json();
+      treeState.nodes = treeData.nodes;
+      treeState.root = treeData.root;
+      treeState.currentLevel = treeData.current_level;
+      treeState.leafCount = treeData.leaf_count;
+      treeState.mergeCount = treeData.merge_count;
+      treeState.loaded = true;
+
+      // Build parent map
+      treeState.parentMap = {};
+      for (const node of Object.values(treeState.nodes)) {
+        if (node.type === 'Merge') {
+          treeState.parentMap[node.left] = node.id;
+          treeState.parentMap[node.right] = node.id;
+        }
+      }
+
+      // Show mode toggle
+      document.getElementById('mode-toggle').style.display = '';
+
+      // Auto-expand the top-level nodes
+      const topNodes = treeState.root ? [treeState.root] : treeState.currentLevel;
+      for (const id of topNodes) {
+        treeState.expanded.add(id);
+      }
+    }
+  } catch (e) {
+    // No tree data available, that's fine
+  }
+}
+
+// ==================== Mode Switching ====================
+document.getElementById('mode-toggle').addEventListener('click', (e) => {
+  const btn = e.target.closest('.mode-btn');
+  if (!btn) return;
+  switchMode(btn.dataset.mode);
+});
+
+function switchMode(mode) {
+  if (mode === currentMode) return;
+  currentMode = mode;
+
+  document.body.className = `mode-${mode}`;
+  document.querySelectorAll('.mode-btn').forEach(b =>
+    b.classList.toggle('active', b.dataset.mode === mode)
+  );
+
+  if (mode === 'tree') {
+    document.getElementById('tree-view').style.display = '';
+    renderTreeSidebar();
+    renderTreeContent();
+  } else {
+    document.getElementById('tree-view').style.display = 'none';
+  }
+}
+
+// ==================== Tweet Mode: Filtering ====================
+function applyFilter() {
+  const filter = document.getElementById('filter').value;
+  let list = state.entries;
+  if (filter === 'meaningful') list = list.filter(e => e.meaningful);
+  else if (filter === 'extracted') list = list.filter(e => e.has_extracted);
+  else if (filter === 'good') list = list.filter(e => e.initial_class === 'good');
+  else if (filter === 'bad') list = list.filter(e => e.initial_class === 'bad');
+
+  if (state.searchResults) {
+    const ids = new Set(state.searchResults.map(h => h.id));
+    list = list.filter(e => ids.has(e.id));
+  }
+
+  state.filtered = list;
+  document.getElementById('showing-count').textContent =
+    list.length !== state.entries.length ? `showing ${list.length}` : '';
+  renderSidebar();
+}
+
+// ==================== Tweet Mode: Search ====================
+let searchTimeout = null;
+document.getElementById('search').addEventListener('input', (e) => {
+  clearTimeout(searchTimeout);
+  const q = e.target.value.trim();
+  if (!q) {
+    state.searchResults = null;
+    document.getElementById('result-count').textContent = '';
+    applyFilter();
+    return;
+  }
+  searchTimeout = setTimeout(async () => {
+    const resp = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+    state.searchResults = await resp.json();
+    document.getElementById('result-count').textContent =
+      `${state.searchResults.length} matches`;
+    applyFilter();
+  }, 300);
+});
+
+// ==================== Tweet Mode: Sidebar ====================
+function renderSidebar() {
+  const container = document.getElementById('entry-list');
+  const searchMatchIds = state.searchResults
+    ? new Set(state.searchResults.map(h => h.id))
+    : null;
+  const searchFieldMap = {};
+  if (state.searchResults) {
+    for (const h of state.searchResults) {
+      searchFieldMap[h.id] = h.field;
+    }
+  }
+
+  container.innerHTML = state.filtered.map((entry, i) => {
+    const active = entry.id === state.selectedId ? ' active' : '';
+    const badges = [];
+    badges.push(`<span class="badge ${entry.initial_class}">${entry.initial_class}</span>`);
+    if (entry.meaningful) badges.push('<span class="badge meaningful">meaningful</span>');
+    if (entry.has_extracted) badges.push('<span class="badge extracted">extracted</span>');
+    if (searchMatchIds && searchMatchIds.has(entry.id)) {
+      badges.push(`<span class="badge search-match">${searchFieldMap[entry.id] || 'match'}</span>`);
+    }
+    return `<div class="entry-item${active}" data-id="${entry.id}" data-index="${i}">
+      <div class="timestamp">${formatDate(entry.timestamp)}</div>
+      <div class="preview">${escapeHtml(entry.content_preview)}</div>
+      <div class="badges">${badges.join('')}</div>
+    </div>`;
+  }).join('');
+}
+
+// ==================== Tweet Mode: Entry Selection ====================
+document.getElementById('entry-list').addEventListener('click', (e) => {
+  const item = e.target.closest('.entry-item');
+  if (!item) return;
+  selectEntry(item.dataset.id, parseInt(item.dataset.index));
+});
+
+async function selectEntry(id, index) {
+  state.selectedId = id;
+  state.selectedIndex = index;
+
+  document.querySelectorAll('.entry-item').forEach(el => el.classList.remove('active'));
+  const activeEl = document.querySelector(`.entry-item[data-id="${id}"]`);
+  if (activeEl) {
+    activeEl.classList.add('active');
+    activeEl.scrollIntoView({ block: 'nearest' });
+  }
+
+  const resp = await fetch(`/api/entry/${id}`);
+  state.selectedEntry = await resp.json();
+
+  const cleanedTab = document.querySelector('.tab[data-tab="cleaned"]');
+  cleanedTab.style.display = state.selectedEntry.pov_synthesis_cleaned ? '' : 'none';
+  if (state.activeTabs.has('cleaned') && !state.selectedEntry.pov_synthesis_cleaned) {
+    state.activeTabs.delete('cleaned');
+    if (state.activeTabs.size === 0) state.activeTabs.add('tweet');
+    updateTabClasses();
+  }
+
+  renderContent();
+}
+
+// ==================== Tweet Mode: Tabs ====================
+document.getElementById('tabs').addEventListener('click', (e) => {
+  const tab = e.target.closest('.tab');
+  if (!tab) return;
+  toggleTab(tab.dataset.tab);
+});
+
+function toggleTab(name) {
+  if (state.activeTabs.has(name)) {
+    if (state.activeTabs.size > 1) {
+      state.activeTabs.delete(name);
+    }
+  } else {
+    state.activeTabs.add(name);
+  }
+  updateTabClasses();
+  renderContent();
+}
+
+function updateTabClasses() {
+  document.querySelectorAll('.tab').forEach(t =>
+    t.classList.toggle('active', state.activeTabs.has(t.dataset.tab))
+  );
+}
+
+// ==================== Tweet Mode: Content ====================
+const TAB_ORDER = ['tweet', 'good', 'bad', 'synthesis', 'cleaned'];
+const TAB_LABELS = { tweet: 'Tweet', good: 'Good Reading', bad: 'Bad Reading', synthesis: 'Synthesis', cleaned: 'Cleaned' };
+
+function renderSection(entry, tab) {
+  switch (tab) {
+    case 'tweet':
+      return `<div class="tweet-display">
+        <div class="meta">
+          <span>${formatDate(entry.timestamp)}</span>
+          <span class="badge ${entry.initial_class}">${entry.initial_class}</span>
+          ${entry.meaningful ? '<span class="badge meaningful">meaningful</span>' : ''}
+          ${entry.pov_synthesis_cleaned ? '<span class="badge extracted">extracted</span>' : ''}
+          <span style="color:var(--text-dim);font-size:12px">ID: ${entry.id}</span>
+        </div>
+        <div class="tweet-text">${escapeHtml(entry.content)}</div>
+      </div>`;
+    case 'good':
+      return `<div class="md-content">${renderMarkdown(entry.pov_good)}</div>`;
+    case 'bad':
+      return `<div class="md-content">${renderMarkdown(entry.pov_bad)}</div>`;
+    case 'synthesis':
+      return `<div class="md-content">${renderMarkdown(entry.pov_synthesis)}</div>`;
+    case 'cleaned':
+      return entry.pov_synthesis_cleaned
+        ? `<div class="md-content">${renderMarkdown(entry.pov_synthesis_cleaned)}</div>`
+        : '<div class="empty">No cleaned synthesis available</div>';
+    default:
+      return '';
+  }
+}
+
+function renderContent() {
+  const container = document.getElementById('tab-content');
+  const entry = state.selectedEntry;
+  if (!entry) {
+    container.innerHTML = '<div class="empty">Select an entry from the sidebar to begin</div>';
+    return;
+  }
+
+  const activeTabs = TAB_ORDER.filter(t => state.activeTabs.has(t));
+  const showLabels = activeTabs.length > 1;
+
+  container.innerHTML = activeTabs.map(tab => {
+    const label = showLabels ? `<div class="section-label">${TAB_LABELS[tab]}</div>` : '';
+    return `<div class="section-block">${label}${renderSection(entry, tab)}</div>`;
+  }).join('');
+}
+
+// ==================== Tree Mode: Rendering ====================
+
+function getTreeLabel(node) {
+  // Extract first meaningful line from synthesis, strip markdown headers
+  const text = node.synthesis || '';
+  const lines = text.split('\n').filter(l => l.trim());
+  for (const line of lines) {
+    const cleaned = line.replace(/^#+\s*/, '').trim();
+    if (cleaned.length > 0) return cleaned;
+  }
+  return '(empty synthesis)';
+}
+
+function countLeafDescendants(nodeId) {
+  const node = treeState.nodes[nodeId];
+  if (!node) return 0;
+  if (node.type === 'Leaf') return 1;
+  return countLeafDescendants(node.left) + countLeafDescendants(node.right);
+}
+
+function getVisibleTreeNodes() {
+  const visible = [];
+  const topNodes = treeState.root ? [treeState.root] : treeState.currentLevel;
+
+  function visit(nodeId, depth) {
+    const node = treeState.nodes[nodeId];
+    if (!node) return;
+    visible.push({ ...node, depth, nodeId: node.id });
+
+    if (node.type === 'Merge' && treeState.expanded.has(nodeId)) {
+      visit(node.left, depth + 1);
+      visit(node.right, depth + 1);
+    }
+  }
+
+  for (const id of topNodes) {
+    visit(id, 0);
+  }
+
+  return visible;
+}
+
+function getAncestors(nodeId) {
+  const path = [];
+  let current = nodeId;
+  while (current) {
+    path.unshift(current);
+    current = treeState.parentMap[current];
+  }
+  return path;
+}
+
+function renderTreeSidebar() {
+  // Update header stats
+  const statsEl = document.getElementById('tree-stats');
+  statsEl.textContent = `${treeState.leafCount} leaves, ${treeState.mergeCount} merges`;
+
+  const statusEl = document.getElementById('tree-status');
+  if (treeState.root) {
+    statusEl.innerHTML = '<span class="tree-status complete">complete</span>';
+  } else {
+    statusEl.innerHTML = `<span class="tree-status merging">${treeState.currentLevel.length} frontier nodes</span>`;
+  }
+
+  // Get visible nodes and ancestors of selected
+  const visible = getVisibleTreeNodes();
+  treeState.visibleNodes = visible;
+
+  const ancestorSet = treeState.selectedId
+    ? new Set(getAncestors(treeState.selectedId))
+    : new Set();
+
+  const container = document.getElementById('tree-list');
+  container.innerHTML = visible.map((node, i) => {
+    const isSelected = node.id === treeState.selectedId;
+    const isAncestor = !isSelected && ancestorSet.has(node.id);
+    const isMerge = node.type === 'Merge';
+    const isExpanded = treeState.expanded.has(node.id);
+    const isFrontier = !treeState.root && treeState.currentLevel.includes(node.id);
+
+    // Indentation
+    const indent = node.depth * 18;
+
+    // Toggle icon
+    let toggleIcon = '';
+    if (isMerge) {
+      toggleIcon = isExpanded ? '\u25BC' : '\u25B6';
+    } else {
+      toggleIcon = '\u25CF';
+    }
+
+    // Type badge
+    let typeClass = isFrontier ? 'frontier' : (isMerge ? 'merge' : 'leaf');
+    let typeLabel = isFrontier ? 'FRN' : (isMerge ? 'MRG' : 'LEAF');
+
+    // Label
+    const label = escapeHtml(truncateStr(getTreeLabel(node), 80));
+
+    // Leaf date
+    let dateStr = '';
+    if (node.type === 'Leaf' && node.tweet_timestamp) {
+      dateStr = `<span class="tree-leaf-date">${formatDateShort(node.tweet_timestamp)}</span>`;
+    }
+
+    // Leaf count for merge nodes
+    let leafInfo = '';
+    if (isMerge) {
+      const count = countLeafDescendants(node.id);
+      leafInfo = `<span class="tree-leaf-date">(${count})</span>`;
+    }
+
+    const classes = [
+      'tree-node-row',
+      isSelected ? 'active' : '',
+      isAncestor ? 'ancestor' : '',
+    ].filter(Boolean).join(' ');
+
+    return `<div class="${classes}" data-id="${node.id}" data-index="${i}" style="padding-left:${indent + 10}px">
+      <span class="tree-toggle" data-toggle="${node.id}">${toggleIcon}</span>
+      <span class="tree-type ${typeClass}">${typeLabel}</span>
+      <span class="tree-label">${label}</span>
+      ${dateStr}${leafInfo}
+    </div>`;
+  }).join('');
+
+  // Update selected visible index
+  if (treeState.selectedId) {
+    treeState.selectedVisibleIndex = visible.findIndex(n => n.id === treeState.selectedId);
+  }
+}
+
+function renderTreeContent() {
+  const container = document.getElementById('tree-node-content');
+  const breadcrumb = document.getElementById('tree-breadcrumb');
+
+  if (!treeState.selectedId) {
+    breadcrumb.innerHTML = '';
+    if (!treeState.root && treeState.currentLevel.length > 0) {
+      container.innerHTML = `<div class="empty">
+        Tree is still merging &mdash; ${treeState.currentLevel.length} frontier nodes remaining<br><br>
+        Select a node from the tree to explore its synthesis lineage
+      </div>`;
+    } else if (treeState.root) {
+      container.innerHTML = '<div class="empty">Select a node from the tree to view its synthesis</div>';
+    } else {
+      container.innerHTML = '<div class="empty">No tree data</div>';
+    }
+    return;
+  }
+
+  const node = treeState.nodes[treeState.selectedId];
+  if (!node) return;
+
+  // Breadcrumb
+  const ancestors = getAncestors(treeState.selectedId);
+  breadcrumb.innerHTML = ancestors.map((id, i) => {
+    const n = treeState.nodes[id];
+    const label = truncateStr(getTreeLabel(n), 30);
+    const isCurrent = id === treeState.selectedId;
+    if (isCurrent) {
+      return `<span class="crumb current">${escapeHtml(label)}</span>`;
+    }
+    return `<span class="crumb" onclick="selectTreeNode('${id}')">${escapeHtml(label)}</span><span class="sep">&rsaquo;</span>`;
+  }).join('');
+
+  // Content
+  let html = '';
+
+  // Node meta
+  const isMerge = node.type === 'Merge';
+  const isFrontier = !treeState.root && treeState.currentLevel.includes(node.id);
+  html += '<div class="tree-node-meta">';
+  if (isMerge) {
+    const leafCount = countLeafDescendants(node.id);
+    html += `<span class="tree-type merge">MERGE</span>`;
+    if (isFrontier) html += `<span class="tree-type frontier">FRONTIER</span>`;
+    html += `<span>${leafCount} leaf descendants</span>`;
+  } else {
+    html += `<span class="tree-type leaf">LEAF</span>`;
+    if (node.tweet_timestamp) html += `<span>${formatDate(node.tweet_timestamp)}</span>`;
+  }
+  html += `<span class="node-id">${node.id.substring(0, 8)}</span>`;
+  html += '</div>';
+
+  // For leaf nodes, show original tweet
+  if (node.type === 'Leaf') {
+    html += `<div class="tree-leaf-tweet">
+      <div class="tweet-label">Original Tweet</div>
+      <div class="tweet-text">${node.tweet_preview ? escapeHtml(node.tweet_preview) : '<em>Tweet not found</em>'}</div>
+      <div class="tweet-actions">
+        <a onclick="goToTweet('${node.analysis_id}')">View full analysis in Tweets mode &rarr;</a>
+      </div>
+    </div>`;
+  }
+
+  // For merge nodes, show children links
+  if (isMerge) {
+    const leftNode = treeState.nodes[node.left];
+    const rightNode = treeState.nodes[node.right];
+    const leftLabel = leftNode ? truncateStr(getTreeLabel(leftNode), 50) : node.left.substring(0, 8);
+    const rightLabel = rightNode ? truncateStr(getTreeLabel(rightNode), 50) : node.right.substring(0, 8);
+    html += `<div class="tree-children-info">
+      Left: <a onclick="expandAndSelect('${node.left}')">${escapeHtml(leftLabel)}</a><br>
+      Right: <a onclick="expandAndSelect('${node.right}')">${escapeHtml(rightLabel)}</a>
+    </div>`;
+  }
+
+  // Synthesis
+  html += `<div class="section-label">Synthesis</div>`;
+  html += `<div class="md-content">${renderMarkdown(node.synthesis)}</div>`;
+
+  container.innerHTML = html;
+}
+
+// ==================== Tree Mode: Interaction ====================
+
+document.getElementById('tree-list').addEventListener('click', (e) => {
+  const row = e.target.closest('.tree-node-row');
+  if (!row) return;
+
+  const nodeId = row.dataset.id;
+  const toggle = e.target.closest('.tree-toggle');
+
+  if (toggle) {
+    // Toggle expand/collapse
+    const node = treeState.nodes[nodeId];
+    if (node && node.type === 'Merge') {
+      if (treeState.expanded.has(nodeId)) {
+        collapseNode(nodeId);
+      } else {
+        treeState.expanded.add(nodeId);
+      }
+      renderTreeSidebar();
+      renderTreeContent();
+    }
+  } else {
+    // Select node
+    selectTreeNode(nodeId);
+  }
+});
+
+function collapseNode(nodeId) {
+  // Collapse this node and all descendants
+  treeState.expanded.delete(nodeId);
+  const node = treeState.nodes[nodeId];
+  if (node && node.type === 'Merge') {
+    collapseNode(node.left);
+    collapseNode(node.right);
+  }
+}
+
+function selectTreeNode(id) {
+  treeState.selectedId = id;
+
+  // Ensure all ancestors are expanded so the node is visible
+  const ancestors = getAncestors(id);
+  for (let i = 0; i < ancestors.length - 1; i++) {
+    treeState.expanded.add(ancestors[i]);
+  }
+
+  renderTreeSidebar();
+  renderTreeContent();
+
+  // Scroll selected node into view
+  const row = document.querySelector(`.tree-node-row[data-id="${id}"]`);
+  if (row) row.scrollIntoView({ block: 'nearest' });
+}
+
+function expandAndSelect(id) {
+  // Expand the node's parent and select this node
+  const parent = treeState.parentMap[id];
+  if (parent) treeState.expanded.add(parent);
+  selectTreeNode(id);
+}
+
+function goToTweet(analysisId) {
+  // Switch to tweets mode and select the tweet
+  switchMode('tweets');
+  const index = state.filtered.findIndex(e => e.id === analysisId);
+  if (index >= 0) {
+    selectEntry(state.filtered[index].id, index);
+  } else {
+    // Try without filter
+    const allIndex = state.entries.findIndex(e => e.id === analysisId);
+    if (allIndex >= 0) {
+      document.getElementById('filter').value = 'all';
+      applyFilter();
+      const newIndex = state.filtered.findIndex(e => e.id === analysisId);
+      if (newIndex >= 0) selectEntry(state.filtered[newIndex].id, newIndex);
+    }
+  }
+}
+
+// ==================== Keyboard Navigation ====================
+document.addEventListener('keydown', (e) => {
+  // Don't capture when typing in search (except Escape)
+  if (document.activeElement === document.getElementById('search')) {
+    if (e.key === 'Escape') {
+      document.getElementById('search').blur();
+      e.preventDefault();
+    }
+    return;
+  }
+
+  // Mode toggle
+  if (e.key === 't' && treeState.loaded) {
+    switchMode(currentMode === 'tweets' ? 'tree' : 'tweets');
+    return;
+  }
+
+  if (currentMode === 'tree') {
+    handleTreeKeydown(e);
+  } else {
+    handleTweetsKeydown(e);
+  }
+});
+
+function handleTweetsKeydown(e) {
+  switch (e.key) {
+    case '/':
+      e.preventDefault();
+      document.getElementById('search').focus();
+      break;
+    case 'ArrowDown':
+      e.preventDefault();
+      navigateEntry(1);
+      break;
+    case 'ArrowUp':
+      e.preventDefault();
+      navigateEntry(-1);
+      break;
+    case 'j':
+      navigateEntry(1);
+      break;
+    case 'k':
+      navigateEntry(-1);
+      break;
+    case '1': toggleTab('tweet'); break;
+    case '2': toggleTab('good'); break;
+    case '3': toggleTab('bad'); break;
+    case '4': toggleTab('synthesis'); break;
+    case '5':
+      if (state.selectedEntry?.pov_synthesis_cleaned) toggleTab('cleaned');
+      break;
+  }
+}
+
+function handleTreeKeydown(e) {
+  switch (e.key) {
+    case 'ArrowDown':
+    case 'j':
+      e.preventDefault();
+      navigateTree(1);
+      break;
+    case 'ArrowUp':
+    case 'k':
+      e.preventDefault();
+      navigateTree(-1);
+      break;
+    case 'ArrowRight':
+    case 'l': {
+      // Expand current node
+      if (treeState.selectedId) {
+        const node = treeState.nodes[treeState.selectedId];
+        if (node && node.type === 'Merge' && !treeState.expanded.has(treeState.selectedId)) {
+          treeState.expanded.add(treeState.selectedId);
+          renderTreeSidebar();
+          renderTreeContent();
+        }
+      }
+      break;
+    }
+    case 'ArrowLeft':
+    case 'h': {
+      // Collapse current node, or go to parent
+      if (treeState.selectedId) {
+        if (treeState.expanded.has(treeState.selectedId)) {
+          collapseNode(treeState.selectedId);
+          renderTreeSidebar();
+          renderTreeContent();
+        } else {
+          // Navigate to parent
+          const parent = treeState.parentMap[treeState.selectedId];
+          if (parent) selectTreeNode(parent);
+        }
+      }
+      break;
+    }
+    case 'Enter': {
+      // If leaf, go to tweet
+      if (treeState.selectedId) {
+        const node = treeState.nodes[treeState.selectedId];
+        if (node && node.type === 'Leaf') {
+          goToTweet(node.analysis_id);
+        } else if (node && node.type === 'Merge') {
+          // Toggle expand
+          if (treeState.expanded.has(treeState.selectedId)) {
+            collapseNode(treeState.selectedId);
+          } else {
+            treeState.expanded.add(treeState.selectedId);
+          }
+          renderTreeSidebar();
+          renderTreeContent();
+        }
+      }
+      break;
+    }
+  }
+}
+
+function navigateTree(delta) {
+  const visible = treeState.visibleNodes;
+  if (visible.length === 0) return;
+
+  let idx = treeState.selectedVisibleIndex + delta;
+  if (idx < 0) idx = 0;
+  if (idx >= visible.length) idx = visible.length - 1;
+
+  const node = visible[idx];
+  if (node) selectTreeNode(node.id);
+}
+
+function navigateEntry(delta) {
+  if (state.filtered.length === 0) return;
+  let idx = state.selectedIndex + delta;
+  if (idx < 0) idx = 0;
+  if (idx >= state.filtered.length) idx = state.filtered.length - 1;
+  selectEntry(state.filtered[idx].id, idx);
+}
+
+// ==================== Utilities ====================
+function formatDate(ts) {
+  try {
+    const d = new Date(ts);
+    return d.toLocaleDateString('en-US', {
+      year: 'numeric', month: 'short', day: 'numeric',
+      hour: '2-digit', minute: '2-digit'
+    });
+  } catch {
+    return ts;
+  }
+}
+
+function formatDateShort(ts) {
+  try {
+    const d = new Date(ts);
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: '2-digit' });
+  } catch {
+    return '';
+  }
+}
+
+function escapeHtml(str) {
+  if (!str) return '';
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
+}
+
+function truncateStr(s, max) {
+  if (!s) return '';
+  if (s.length <= max) return s;
+  return s.substring(0, max) + '...';
+}
+
+function renderMarkdown(text) {
+  if (!text) return '<em>No content</em>';
+  return marked.parse(text);
+}
+
+// ==================== Filter Change ====================
+document.getElementById('filter').addEventListener('change', applyFilter);
+
+// ==================== Start ====================
+init();
+</script>
+
+</body>
+</html>

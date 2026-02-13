@@ -2,6 +2,7 @@
 name = "twit-merge-analysis"
 version = "0.1.0"
 edition = "2024"
+default-run = "twit-merge-analysis"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -13,3 +14,8 @@ clap = { version = "4", features = ["derive"] }
 anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
+axum = "0.8"
+
+[[bin]]
+name = "viewer"
+path = "src/bin/viewer.rs"

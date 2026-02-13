@@ -83,6 +83,24 @@ For each meaningful analyzed tweet, makes a single LLM call that receives only t
 
 Performs a binary tree merge: pairs of synthesis fragments are merged into deeper portraits, round by round, until a single root synthesis remains. Prefers cleaned syntheses from `output/extracted/` when available, falls back to `output/analyzed/`. Tree state is checkpointed to `output/tree.json` after every round. Safe to interrupt and resume.
 
+## Viewer
+
+Browse analyzed and extracted data in a local web UI:
+
+```
+cargo build --release --bin viewer
+./target/release/viewer --output output --port 3000
+```
+
+Open http://localhost:3000. The viewer loads all JSON into memory at startup for instant search and navigation.
+
+| Flag | Description | Default |
+|------|-------------|---------|
+| `-o, --output` | Output directory | `output` |
+| `-p, --port` | HTTP port | `3000` |
+
+**Keyboard shortcuts:** `↑`/`↓` or `j`/`k` to navigate entries, `1`–`5` to switch tabs (Tweet, Good, Bad, Synthesis, Cleaned), `/` to focus search, `Esc` to unfocus.
+
 ## Output
 
 ```
