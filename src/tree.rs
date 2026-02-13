@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use tracing::{debug, info, trace, warn};
 use uuid::Uuid;
 
-use crate::types::{AnalyzedRecord, MergeMode, MergeTree, TreeNode};
+use crate::types::{AnalyzedRecord, ExtractedRecord, MergeMode, MergeTree, TreeNode};
 
 impl MergeTree {
     /// Create a new tree from analyzed records, filtering to only meaningful ones.
@@ -35,6 +35,39 @@ impl MergeTree {
             meaningful = leaf_order.len(),
             skipped = skipped,
             "created merge tree from analyzed records"
+        );
+
+        MergeTree {
+            nodes,
+            root: None,
+            leaf_order,
+            current_level,
+        }
+    }
+
+    /// Create a new tree from extracted records, using pov_synthesis_cleaned.
+    /// All extracted records are meaningful (filtered during extract stage).
+    pub fn from_extracted(records: &[ExtractedRecord]) -> Self {
+        let mut nodes = HashMap::new();
+        let mut leaf_order = Vec::new();
+
+        for record in records {
+            let id = Uuid::new_v4().to_string();
+            let node = TreeNode::Leaf {
+                id: id.clone(),
+                analysis_id: record.id.clone(),
+                synthesis: record.pov_synthesis_cleaned.clone(),
+            };
+            nodes.insert(id.clone(), node);
+            leaf_order.push(id);
+        }
+
+        let current_level = leaf_order.clone();
+
+        info!(
+            total_records = records.len(),
+            meaningful = leaf_order.len(),
+            "created merge tree from extracted records"
         );
 
         MergeTree {

@@ -57,6 +57,21 @@ pub struct AnalyzedRecord {
     pub determined_meaningful: bool,
 }
 
+// --- Extracted (cleaned synthesis) ---
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExtractedRecord {
+    pub id: String,
+    pub content: String,
+    pub timestamp: String,
+    pub initial_class: Classification,
+    pub pov_good: String,
+    pub pov_bad: String,
+    pub pov_synthesis: String,
+    pub pov_synthesis_cleaned: String,
+    pub determined_meaningful: bool,
+}
+
 // --- Merge strategy ---
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ValueEnum)]

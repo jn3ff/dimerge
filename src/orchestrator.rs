@@ -5,10 +5,11 @@ use tokio::sync::Semaphore;
 use tracing::{debug, error, info, instrument, trace, warn};
 
 use crate::analysis::analyze_record;
+use crate::extract::extract_insights;
 use crate::format::{parse_tweets, print_cost_estimate};
 use crate::llm::LlmClient;
 use crate::merge::merge_syntheses;
-use crate::types::{AnalyzedRecord, FormattedRecord, MergeMode, MergeTree};
+use crate::types::{AnalyzedRecord, ExtractedRecord, FormattedRecord, MergeMode, MergeTree};
 
 pub struct Pipeline {
     pub llm: Arc<LlmClient>,
@@ -40,6 +41,10 @@ impl Pipeline {
 
     fn analyzed_dir(&self) -> PathBuf {
         Path::new(&self.output_dir).join("analyzed")
+    }
+
+    fn extracted_dir(&self) -> PathBuf {
+        Path::new(&self.output_dir).join("extracted")
     }
 
     fn tree_path(&self) -> PathBuf {
@@ -248,23 +253,194 @@ impl Pipeline {
         Ok(())
     }
 
+    // --- Stage 2.5: Extract ---
+
+    #[instrument(skip(self), fields(output_dir = %self.output_dir))]
+    pub async fn run_extract(&self, partial: Option<&str>) -> Result<()> {
+        info!("starting extract stage");
+
+        // Determine source (analyzed) and destination (extracted) directories
+        let (analyzed_dir, extracted_dir) = if let Some(name) = partial {
+            let a = self.analyzed_dir().join(name);
+            let e = self.extracted_dir().join(name);
+            info!(
+                analyzed_dir = %a.display(),
+                extracted_dir = %e.display(),
+                "using partial paths for extract"
+            );
+            (a, e)
+        } else {
+            (self.analyzed_dir(), self.extracted_dir())
+        };
+
+        std::fs::create_dir_all(&extracted_dir)
+            .context("Failed to create extracted directory")?;
+
+        // Load analyzed records
+        let records = load_analyzed_records(&analyzed_dir)?;
+        info!(record_count = records.len(), "loaded analyzed records for extraction");
+
+        // Filter to meaningful only
+        let meaningful: Vec<&AnalyzedRecord> = records
+            .iter()
+            .filter(|r| r.determined_meaningful)
+            .collect();
+        let skipped = records.len() - meaningful.len();
+        info!(
+            meaningful = meaningful.len(),
+            skipped_not_meaningful = skipped,
+            "meaningful filter applied"
+        );
+
+        // Scan for already-extracted
+        let completed: std::collections::HashSet<String> = std::fs::read_dir(&extracted_dir)
+            .map(|entries| {
+                entries
+                    .filter_map(|e| e.ok())
+                    .filter_map(|e| {
+                        let name = e.file_name().to_string_lossy().to_string();
+                        if name.ends_with(".json") {
+                            Some(name.trim_end_matches(".json").to_string())
+                        } else {
+                            None
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let remaining: Vec<&&AnalyzedRecord> = meaningful
+            .iter()
+            .filter(|r| !completed.contains(&r.id))
+            .collect();
+
+        info!(
+            total_meaningful = meaningful.len(),
+            already_extracted = completed.len(),
+            remaining = remaining.len(),
+            "extract checkpoint scan"
+        );
+
+        if remaining.is_empty() {
+            info!("all meaningful records already extracted, nothing to do");
+            return Ok(());
+        }
+
+        let done_count = Arc::new(std::sync::atomic::AtomicUsize::new(completed.len()));
+        let total = meaningful.len();
+        let mut handles = Vec::new();
+
+        for record in remaining {
+            let record: AnalyzedRecord = (*record).clone();
+            let llm = self.llm.clone();
+            let sem = self.semaphore.clone();
+            let dir = extracted_dir.clone();
+            let done = done_count.clone();
+
+            let handle = tokio::spawn(async move {
+                let id = record.id.clone();
+                trace!(tweet_id = %id, "waiting for semaphore permit (extract)");
+                let _permit = sem.acquire().await.expect("semaphore closed");
+                trace!(tweet_id = %id, "semaphore permit acquired (extract)");
+
+                debug!(tweet_id = %id, "starting extraction");
+                match extract_insights(&llm, &record).await {
+                    Ok(cleaned) => {
+                        let extracted = ExtractedRecord {
+                            id: record.id.clone(),
+                            content: record.content.clone(),
+                            timestamp: record.timestamp.clone(),
+                            initial_class: record.initial_class,
+                            pov_good: record.pov_good.clone(),
+                            pov_bad: record.pov_bad.clone(),
+                            pov_synthesis: record.pov_synthesis.clone(),
+                            pov_synthesis_cleaned: cleaned,
+                            determined_meaningful: record.determined_meaningful,
+                        };
+
+                        let json = serde_json::to_string_pretty(&extracted)
+                            .expect("Failed to serialize extracted record");
+
+                        let path = dir.join(format!("{}.json", id));
+                        trace!(tweet_id = %id, path = %path.display(), "writing extracted checkpoint");
+                        if let Err(e) = atomic_write(&path, json.as_bytes()) {
+                            error!(tweet_id = %id, error = %e, "failed to write extracted checkpoint");
+                            return;
+                        }
+
+                        let count = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                        info!(
+                            tweet_id = %id,
+                            progress_done = count,
+                            progress_total = total,
+                            cleaned_len = extracted.pov_synthesis_cleaned.len(),
+                            "tweet extracted and checkpointed"
+                        );
+                    }
+                    Err(e) => {
+                        error!(tweet_id = %id, error = %e, "failed to extract insights");
+                    }
+                }
+            });
+            handles.push(handle);
+        }
+
+        trace!(task_count = handles.len(), "all extract tasks spawned, awaiting completion");
+
+        for handle in handles {
+            let _ = handle.await;
+        }
+
+        let final_count = done_count.load(std::sync::atomic::Ordering::Relaxed);
+        info!(
+            extracted = final_count,
+            total_meaningful = total,
+            "extract stage complete"
+        );
+
+        Ok(())
+    }
+
     // --- Stage 3: Merge ---
 
     #[instrument(skip(self), fields(output_dir = %self.output_dir, merge_mode = %merge_mode))]
     pub async fn run_merge(&self, merge_mode: MergeMode, partial: Option<&str>) -> Result<()> {
         info!(mode = %merge_mode, partial = ?partial, "starting merge stage");
 
-        let (tree_path, analyzed_dir) = if let Some(name) = partial {
+        let (tree_path, source_dir, use_extracted) = if let Some(name) = partial {
             let tree = Path::new(&self.output_dir).join(format!("tree-{name}.json"));
-            let dir = self.analyzed_dir().join(name);
-            info!(
-                tree_path = %tree.display(),
-                analyzed_dir = %dir.display(),
-                "using partial paths"
-            );
-            (tree, dir)
+            let extracted = self.extracted_dir().join(name);
+            let analyzed = self.analyzed_dir().join(name);
+            if extracted.exists() {
+                info!(
+                    tree_path = %tree.display(),
+                    source_dir = %extracted.display(),
+                    "using partial extracted paths"
+                );
+                (tree, extracted, true)
+            } else {
+                info!(
+                    tree_path = %tree.display(),
+                    source_dir = %analyzed.display(),
+                    "using partial analyzed paths (no extracted dir)"
+                );
+                (tree, analyzed, false)
+            }
         } else {
-            (self.tree_path(), self.analyzed_dir())
+            let extracted = self.extracted_dir();
+            if extracted.exists() {
+                info!(
+                    source_dir = %extracted.display(),
+                    "using extracted directory for merge"
+                );
+                (self.tree_path(), extracted, true)
+            } else {
+                info!(
+                    source_dir = %self.analyzed_dir().display(),
+                    "using analyzed directory for merge (no extracted dir)"
+                );
+                (self.tree_path(), self.analyzed_dir(), false)
+            }
         };
 
         // Load or create the merge tree
@@ -276,10 +452,18 @@ impl Pipeline {
                 serde_json::from_str(&raw).context("Failed to parse tree.json")?;
             tree.rebuild_current_level();
             tree
+        } else if use_extracted {
+            debug!(dir = %source_dir.display(), "loading extracted records");
+            let records = load_extracted_records(&source_dir)?;
+            info!(record_count = records.len(), "loaded extracted records");
+
+            let tree = MergeTree::from_extracted(&records);
+            info!(leaf_count = tree.current_level.len(), "merge tree initialized from extracted");
+            tree
         } else {
             // Load all analyzed records
-            debug!(dir = %analyzed_dir.display(), "loading analyzed records");
-            let records = load_analyzed_records(&analyzed_dir)?;
+            debug!(dir = %source_dir.display(), "loading analyzed records");
+            let records = load_analyzed_records(&source_dir)?;
             info!(record_count = records.len(), "loaded analyzed records");
 
             let meaningful_count = records.iter().filter(|r| r.determined_meaningful).count();
@@ -427,6 +611,27 @@ fn load_analyzed_records(dir: &Path) -> Result<Vec<AnalyzedRecord>> {
     // Sort by timestamp for consistent ordering
     records.sort_by(|a, b| a.timestamp.cmp(&b.timestamp));
     debug!(count = records.len(), "loaded and sorted analyzed records");
+    Ok(records)
+}
+
+/// Load all extracted record JSON files from a directory.
+#[instrument(skip_all, fields(dir = %dir.display()))]
+fn load_extracted_records(dir: &Path) -> Result<Vec<ExtractedRecord>> {
+    let mut records = Vec::new();
+    for entry in std::fs::read_dir(dir).context("Failed to read extracted directory")? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "json") {
+            trace!(path = %path.display(), "loading extracted record");
+            let raw = std::fs::read_to_string(&path)
+                .with_context(|| format!("Failed to read {}", path.display()))?;
+            let record: ExtractedRecord = serde_json::from_str(&raw)
+                .with_context(|| format!("Failed to parse {}", path.display()))?;
+            records.push(record);
+        }
+    }
+    records.sort_by(|a, b| a.timestamp.cmp(&b.timestamp));
+    debug!(count = records.len(), "loaded and sorted extracted records");
     Ok(records)
 }
 

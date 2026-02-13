@@ -1,4 +1,5 @@
 mod analysis;
+mod extract;
 mod format;
 mod llm;
 mod merge;
@@ -79,6 +80,9 @@ async fn main() -> anyhow::Result<()> {
         "analysis" => {
             pipeline.run_analysis(cli.since.as_deref()).await?;
         }
+        "extract" => {
+            pipeline.run_extract(cli.partial.as_deref()).await?;
+        }
         "merge" => {
             pipeline.run_merge(cli.merge_mode, cli.partial.as_deref()).await?;
         }
@@ -86,11 +90,12 @@ async fn main() -> anyhow::Result<()> {
             pipeline.run_format()?;
             pipeline.run_analysis(cli.since.as_deref()).await?;
             let partial = cli.since.as_ref().map(|d| format!("partial-{d}"));
+            pipeline.run_extract(partial.as_deref()).await?;
             pipeline.run_merge(cli.merge_mode, partial.as_deref()).await?;
         }
         other => {
             anyhow::bail!(
-                "Unknown stage '{}'. Use: format, analysis, merge, full",
+                "Unknown stage '{}'. Use: format, analysis, extract, merge, full",
                 other
             );
         }
