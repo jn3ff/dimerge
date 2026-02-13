@@ -1,4 +1,4 @@
-# twit-merge-analysis
+# dimerge
 
 ## How to use
 

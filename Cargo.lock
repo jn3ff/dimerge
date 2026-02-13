@@ -955,7 +955,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "twit-merge-analysis"
+name = "dimerge"
 version = "0.1.0"
 dependencies = [
  "anyhow",

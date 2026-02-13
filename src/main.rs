@@ -13,7 +13,7 @@ use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 use types::MergeMode;
 
 #[derive(Parser)]
-#[command(name = "twit-merge-analysis")]
+#[command(name = "dimerge")]
 #[command(about = "Hegelian dialectical analysis of a Twitter archive")]
 struct Cli {
     /// Pipeline stage to run
@@ -112,7 +112,7 @@ mod tests {
 
     #[test]
     fn cli_defaults() {
-        let cli = Cli::try_parse_from(["twit-merge-analysis"]).unwrap();
+        let cli = Cli::try_parse_from(["dimerge"]).unwrap();
         assert_eq!(cli.stage, "full");
         assert_eq!(cli.model, "opus");
         assert_eq!(cli.concurrency, 5);
@@ -125,66 +125,66 @@ mod tests {
 
     #[test]
     fn cli_stage_format() {
-        let cli = Cli::try_parse_from(["twit-merge-analysis", "--stage", "format"]).unwrap();
+        let cli = Cli::try_parse_from(["dimerge", "--stage", "format"]).unwrap();
         assert_eq!(cli.stage, "format");
     }
 
     #[test]
     fn cli_stage_analysis() {
-        let cli = Cli::try_parse_from(["twit-merge-analysis", "-s", "analysis"]).unwrap();
+        let cli = Cli::try_parse_from(["dimerge", "-s", "analysis"]).unwrap();
         assert_eq!(cli.stage, "analysis");
     }
 
     #[test]
     fn cli_concurrency_short_flag() {
-        let cli = Cli::try_parse_from(["twit-merge-analysis", "-j", "10"]).unwrap();
+        let cli = Cli::try_parse_from(["dimerge", "-j", "10"]).unwrap();
         assert_eq!(cli.concurrency, 10);
     }
 
     #[test]
     fn cli_model_flag() {
-        let cli = Cli::try_parse_from(["twit-merge-analysis", "-m", "sonnet"]).unwrap();
+        let cli = Cli::try_parse_from(["dimerge", "-m", "sonnet"]).unwrap();
         assert_eq!(cli.model, "sonnet");
     }
 
     #[test]
     fn cli_data_path() {
         let cli =
-            Cli::try_parse_from(["twit-merge-analysis", "-d", "my/custom/tweets.js"]).unwrap();
+            Cli::try_parse_from(["dimerge", "-d", "my/custom/tweets.js"]).unwrap();
         assert_eq!(cli.data, "my/custom/tweets.js");
     }
 
     #[test]
     fn cli_output_dir() {
-        let cli = Cli::try_parse_from(["twit-merge-analysis", "-o", "/tmp/results"]).unwrap();
+        let cli = Cli::try_parse_from(["dimerge", "-o", "/tmp/results"]).unwrap();
         assert_eq!(cli.output, "/tmp/results");
     }
 
     #[test]
     fn cli_merge_mode_halfway() {
         let cli =
-            Cli::try_parse_from(["twit-merge-analysis", "--merge-mode", "halfway"]).unwrap();
+            Cli::try_parse_from(["dimerge", "--merge-mode", "halfway"]).unwrap();
         assert_eq!(cli.merge_mode, MergeMode::Halfway);
     }
 
     #[test]
     fn cli_merge_mode_out_to_in() {
         let cli =
-            Cli::try_parse_from(["twit-merge-analysis", "--merge-mode", "out-to-in"]).unwrap();
+            Cli::try_parse_from(["dimerge", "--merge-mode", "out-to-in"]).unwrap();
         assert_eq!(cli.merge_mode, MergeMode::OutToIn);
     }
 
     #[test]
     fn cli_since_flag() {
         let cli =
-            Cli::try_parse_from(["twit-merge-analysis", "--since", "2024-06-01"]).unwrap();
+            Cli::try_parse_from(["dimerge", "--since", "2024-06-01"]).unwrap();
         assert_eq!(cli.since, Some("2024-06-01".into()));
     }
 
     #[test]
     fn cli_partial_flag() {
         let cli = Cli::try_parse_from([
-            "twit-merge-analysis",
+            "dimerge",
             "--partial",
             "partial-2024-06-01",
         ])
@@ -195,7 +195,7 @@ mod tests {
     #[test]
     fn cli_full_pipeline_combo() {
         let cli = Cli::try_parse_from([
-            "twit-merge-analysis",
+            "dimerge",
             "-s",
             "full",
             "-m",
@@ -223,7 +223,7 @@ mod tests {
 
     #[test]
     fn cli_invalid_merge_mode_rejected() {
-        let result = Cli::try_parse_from(["twit-merge-analysis", "--merge-mode", "random"]);
+        let result = Cli::try_parse_from(["dimerge", "--merge-mode", "random"]);
         assert!(result.is_err());
     }
 

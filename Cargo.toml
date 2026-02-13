@@ -1,8 +1,8 @@
 [package]
-name = "twit-merge-analysis"
+name = "dimerge"
 version = "0.1.0"
 edition = "2024"
-default-run = "twit-merge-analysis"
+default-run = "dimerge"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
