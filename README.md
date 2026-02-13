@@ -1,5 +1,19 @@
 # twit-merge-analysis
 
+## How to use
+
+1. Clone this repo
+2. Download a dump of your data from Twitter/X
+2. From that folder, move tweets.js into data/
+3. To just run the entire pipeline (expensive!) do ```cargo run --release -- --stage full```
+  - I recommend making a subset with --since
+  - for more options, read below
+4. Run the viewer app to explore
+```bash
+cargo build --bin viewer --release
+./target/release/viewer --output output --port 3002
+```
+
 ## High level description
 
 This project takes a dump of tweets, formats them (excludes replies & RTs, merges threads), and runs a dialectical analysis against each tweet individually, initially classifying as Good or Bad, and then doing a thesis, antithesis, synthesis. The raw syntheses tend to be heavy on meta-commentary about the dialectical process itself, so an extraction stage distills them down to concrete psychological insights. Then, we merge the cleaned syntheses in an attempt to create a rich psychological profile of a poaster. Be warned - this will fuck up your rate limit. format.rs includes a cost estimate, but it's pretty shitty
