@@ -188,3 +188,100 @@ fn extract_json(text: &str) -> &str {
     }
     trimmed
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // --- extract_json ---
+
+    #[test]
+    fn extract_json_plain_object() {
+        let input = r#"{"classification": "good"}"#;
+        assert_eq!(extract_json(input), r#"{"classification": "good"}"#);
+    }
+
+    #[test]
+    fn extract_json_plain_array() {
+        let input = r#"[{"a": 1}]"#;
+        assert_eq!(extract_json(input), r#"[{"a": 1}]"#);
+    }
+
+    #[test]
+    fn extract_json_from_json_code_block() {
+        let input = r#"Here is the response:
+```json
+{"classification": "bad"}
+```
+"#;
+        assert_eq!(extract_json(input), r#"{"classification": "bad"}"#);
+    }
+
+    #[test]
+    fn extract_json_from_plain_code_block_with_json_content() {
+        let input = r#"```
+{"meaningful": true}
+```"#;
+        assert_eq!(extract_json(input), r#"{"meaningful": true}"#);
+    }
+
+    #[test]
+    fn extract_json_from_plain_code_block_with_array() {
+        let input = r#"```
+[1, 2, 3]
+```"#;
+        assert_eq!(extract_json(input), "[1, 2, 3]");
+    }
+
+    #[test]
+    fn extract_json_non_json_code_block_returns_full_text() {
+        let input = r#"```
+just some text that isn't json
+```"#;
+        // Non-JSON content in code block → returns full trimmed text
+        assert_eq!(extract_json(input), input.trim());
+    }
+
+    #[test]
+    fn extract_json_with_surrounding_whitespace() {
+        let input = "  \n  {\"key\": \"value\"}  \n  ";
+        assert_eq!(extract_json(input), r#"{"key": "value"}"#);
+    }
+
+    #[test]
+    fn extract_json_prefers_json_code_block_over_plain() {
+        let input = r#"```json
+{"preferred": true}
+```
+Also ```
+{"fallback": true}
+```"#;
+        assert_eq!(extract_json(input), r#"{"preferred": true}"#);
+    }
+
+    #[test]
+    fn extract_json_code_block_with_extra_text_before() {
+        let input = r#"Sure, here is the analysis:
+
+```json
+{"classification": "good"}
+```
+
+Hope that helps!"#;
+        assert_eq!(extract_json(input), r#"{"classification": "good"}"#);
+    }
+
+    // --- LlmClient::new ---
+
+    #[test]
+    fn llm_client_new_stores_model() {
+        let client = LlmClient::new("sonnet");
+        assert_eq!(client.model, "sonnet");
+    }
+
+    #[test]
+    fn llm_client_new_opus() {
+        let client = LlmClient::new("opus");
+        assert_eq!(client.model, "opus");
+    }
+}

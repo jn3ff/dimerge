@@ -518,3 +518,323 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
     axum::serve(listener, app).await.unwrap();
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // --- truncate ---
+
+    #[test]
+    fn truncate_short_string() {
+        assert_eq!(truncate("hello", 10), "hello");
+    }
+
+    #[test]
+    fn truncate_exact_length() {
+        assert_eq!(truncate("hello", 5), "hello");
+    }
+
+    #[test]
+    fn truncate_long_string() {
+        assert_eq!(truncate("hello world", 5), "hello...");
+    }
+
+    #[test]
+    fn truncate_empty_string() {
+        assert_eq!(truncate("", 10), "");
+    }
+
+    #[test]
+    fn truncate_unicode_boundary() {
+        // "café" has a multi-byte 'é' — truncating at byte 3 would land mid-char
+        let result = truncate("café", 3);
+        // Should safely truncate at char boundary
+        assert!(result.ends_with("..."));
+        assert!(result.len() <= 6 + 3); // max 3 bytes + "..."
+    }
+
+    // --- Classification ---
+
+    #[test]
+    fn classification_as_str() {
+        assert_eq!(Classification::Good.as_str(), "good");
+        assert_eq!(Classification::Bad.as_str(), "bad");
+    }
+
+    #[test]
+    fn classification_deserialize() {
+        let good: Classification = serde_json::from_str("\"good\"").unwrap();
+        assert!(matches!(good, Classification::Good));
+        let bad: Classification = serde_json::from_str("\"bad\"").unwrap();
+        assert!(matches!(bad, Classification::Bad));
+    }
+
+    // --- Data loading with fixtures ---
+
+    fn setup_test_output(dir: &std::path::Path) {
+        let analyzed_dir = dir.join("analyzed");
+        std::fs::create_dir_all(&analyzed_dir).unwrap();
+
+        let record = serde_json::json!({
+            "id": "tweet-1",
+            "content": "test tweet content for searching",
+            "timestamp": "2024-01-15T10:00:00Z",
+            "initial_class": "good",
+            "pov_good": "very kind person",
+            "pov_bad": "possibly performative",
+            "pov_synthesis": "complex individual with dual nature",
+            "determined_meaningful": true
+        });
+        std::fs::write(
+            analyzed_dir.join("tweet-1.json"),
+            serde_json::to_string_pretty(&record).unwrap(),
+        )
+        .unwrap();
+
+        let record2 = serde_json::json!({
+            "id": "tweet-2",
+            "content": "another tweet entirely different",
+            "timestamp": "2024-02-20T12:00:00Z",
+            "initial_class": "bad",
+            "pov_good": "perhaps misunderstood",
+            "pov_bad": "hostile undertones",
+            "pov_synthesis": "defensive coping mechanism",
+            "determined_meaningful": false
+        });
+        std::fs::write(
+            analyzed_dir.join("tweet-2.json"),
+            serde_json::to_string_pretty(&record2).unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn setup_test_extracted(dir: &std::path::Path) {
+        let extracted_dir = dir.join("extracted");
+        std::fs::create_dir_all(&extracted_dir).unwrap();
+
+        let record = serde_json::json!({
+            "id": "tweet-1",
+            "content": "test tweet content for searching",
+            "timestamp": "2024-01-15T10:00:00Z",
+            "initial_class": "good",
+            "pov_good": "very kind person",
+            "pov_bad": "possibly performative",
+            "pov_synthesis": "complex individual with dual nature",
+            "pov_synthesis_cleaned": "cleaned psychological portrait",
+            "determined_meaningful": true
+        });
+        std::fs::write(
+            extracted_dir.join("tweet-1.json"),
+            serde_json::to_string_pretty(&record).unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn load_analyzed_from_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        setup_test_output(dir.path());
+        let map = load_analyzed(&dir.path().join("analyzed"));
+        assert_eq!(map.len(), 2);
+        assert!(map.contains_key("tweet-1"));
+        assert!(map.contains_key("tweet-2"));
+    }
+
+    #[test]
+    fn load_analyzed_empty_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("analyzed")).unwrap();
+        let map = load_analyzed(&dir.path().join("analyzed"));
+        assert!(map.is_empty());
+    }
+
+    #[test]
+    fn load_analyzed_missing_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let map = load_analyzed(&dir.path().join("nonexistent"));
+        assert!(map.is_empty());
+    }
+
+    #[test]
+    fn load_extracted_from_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        setup_test_extracted(dir.path());
+        let map = load_extracted(&dir.path().join("extracted"));
+        assert_eq!(map.len(), 1);
+        assert!(map.contains_key("tweet-1"));
+        assert_eq!(
+            map["tweet-1"].pov_synthesis_cleaned,
+            "cleaned psychological portrait"
+        );
+    }
+
+    #[test]
+    fn load_extracted_scans_subdirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("extracted").join("partial-2024-06-01");
+        std::fs::create_dir_all(&sub).unwrap();
+
+        let record = serde_json::json!({
+            "id": "sub-1",
+            "content": "sub content",
+            "timestamp": "2024-06-15T00:00:00Z",
+            "initial_class": "good",
+            "pov_good": "g",
+            "pov_bad": "b",
+            "pov_synthesis": "s",
+            "pov_synthesis_cleaned": "c",
+            "determined_meaningful": true
+        });
+        std::fs::write(
+            sub.join("sub-1.json"),
+            serde_json::to_string_pretty(&record).unwrap(),
+        )
+        .unwrap();
+
+        let map = load_extracted(&dir.path().join("extracted"));
+        assert_eq!(map.len(), 1);
+        assert!(map.contains_key("sub-1"));
+    }
+
+    // --- load_data integration ---
+
+    #[test]
+    fn load_data_builds_entries_meta() {
+        let dir = tempfile::tempdir().unwrap();
+        setup_test_output(dir.path());
+        setup_test_extracted(dir.path());
+
+        let data = load_data(dir.path().to_str().unwrap());
+        assert_eq!(data.entries_meta.len(), 2);
+        // Sorted by timestamp
+        assert_eq!(data.entries_meta[0].id, "tweet-1");
+        assert_eq!(data.entries_meta[1].id, "tweet-2");
+        // tweet-1 has extracted
+        assert!(data.entries_meta[0].has_extracted);
+        // tweet-2 does not
+        assert!(!data.entries_meta[1].has_extracted);
+        // Classification
+        assert_eq!(data.entries_meta[0].initial_class, "good");
+        assert_eq!(data.entries_meta[1].initial_class, "bad");
+        // Meaningful
+        assert!(data.entries_meta[0].meaningful);
+        assert!(!data.entries_meta[1].meaningful);
+    }
+
+    #[test]
+    fn load_data_no_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        setup_test_output(dir.path());
+        let data = load_data(dir.path().to_str().unwrap());
+        assert!(data.tree.is_none());
+    }
+
+    #[test]
+    fn load_tree_from_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let tree = serde_json::json!({
+            "nodes": {
+                "leaf1": {
+                    "type": "Leaf",
+                    "id": "leaf1",
+                    "analysis_id": "tweet-1",
+                    "synthesis": "test synthesis"
+                }
+            },
+            "root": null,
+            "leaf_order": ["leaf1"],
+            "current_level": ["leaf1"]
+        });
+        std::fs::write(
+            dir.path().join("tree.json"),
+            serde_json::to_string(&tree).unwrap(),
+        )
+        .unwrap();
+
+        let loaded = load_tree(&dir.path().to_path_buf());
+        assert!(loaded.is_some());
+        let t = loaded.unwrap();
+        assert_eq!(t.nodes.len(), 1);
+        assert!(t.root.is_none());
+    }
+
+    #[test]
+    fn load_tree_finds_partial_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let tree = serde_json::json!({
+            "nodes": {},
+            "root": null,
+            "leaf_order": [],
+            "current_level": []
+        });
+        std::fs::write(
+            dir.path().join("tree-partial-2024-06-01.json"),
+            serde_json::to_string(&tree).unwrap(),
+        )
+        .unwrap();
+
+        let loaded = load_tree(&dir.path().to_path_buf());
+        assert!(loaded.is_some());
+    }
+
+    #[test]
+    fn load_tree_missing_returns_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let loaded = load_tree(&dir.path().to_path_buf());
+        assert!(loaded.is_none());
+    }
+
+    // --- EntryMeta construction ---
+
+    #[test]
+    fn entry_meta_content_preview_truncated() {
+        let dir = tempfile::tempdir().unwrap();
+        let analyzed_dir = dir.path().join("analyzed");
+        std::fs::create_dir_all(&analyzed_dir).unwrap();
+
+        let long_content = "a".repeat(200);
+        let record = serde_json::json!({
+            "id": "long",
+            "content": long_content,
+            "timestamp": "2024-01-01T00:00:00Z",
+            "initial_class": "good",
+            "pov_good": "",
+            "pov_bad": "",
+            "pov_synthesis": "",
+            "determined_meaningful": true
+        });
+        std::fs::write(
+            analyzed_dir.join("long.json"),
+            serde_json::to_string_pretty(&record).unwrap(),
+        )
+        .unwrap();
+
+        let data = load_data(dir.path().to_str().unwrap());
+        assert_eq!(data.entries_meta.len(), 1);
+        // Preview should be truncated to ~100 chars + "..."
+        assert!(data.entries_meta[0].content_preview.len() <= 103 + 3);
+        assert!(data.entries_meta[0].content_preview.ends_with("..."));
+    }
+
+    // --- Viewer CLI ---
+
+    #[test]
+    fn viewer_cli_defaults() {
+        let cli = Cli::try_parse_from(["viewer"]).unwrap();
+        assert_eq!(cli.output, "output");
+        assert_eq!(cli.port, 3000);
+    }
+
+    #[test]
+    fn viewer_cli_custom_port() {
+        let cli = Cli::try_parse_from(["viewer", "-p", "8080"]).unwrap();
+        assert_eq!(cli.port, 8080);
+    }
+
+    #[test]
+    fn viewer_cli_custom_output() {
+        let cli = Cli::try_parse_from(["viewer", "-o", "/data/results"]).unwrap();
+        assert_eq!(cli.output, "/data/results");
+    }
+}

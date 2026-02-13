@@ -232,6 +232,7 @@ fn parse_twitter_date(s: &str) -> chrono::DateTime<chrono::Utc> {
 }
 
 /// Log cost estimates for different models.
+#[allow(clippy::cast_precision_loss)]
 pub fn print_cost_estimate(record_count: usize) {
     let analysis_input_per_tweet = 2500u64;
     let analysis_output_per_tweet = 1500u64;
@@ -273,4 +274,358 @@ pub fn print_cost_estimate(record_count: usize) {
         est_output_tokens = total_output,
         "token estimates"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // --- clean_self_mention ---
+
+    #[test]
+    fn clean_self_mention_strips_leading_mention() {
+        let result = clean_self_mention("@alice rest of the tweet", "alice");
+        assert_eq!(result, "rest of the tweet");
+    }
+
+    #[test]
+    fn clean_self_mention_preserves_non_mention() {
+        let result = clean_self_mention("just a normal tweet", "alice");
+        assert_eq!(result, "just a normal tweet");
+    }
+
+    #[test]
+    fn clean_self_mention_trims_whitespace() {
+        let result = clean_self_mention("  @alice   hello  ", "alice");
+        assert_eq!(result, "hello");
+    }
+
+    #[test]
+    fn clean_self_mention_no_match_different_user() {
+        let result = clean_self_mention("@bob hey there", "alice");
+        assert_eq!(result, "@bob hey there");
+    }
+
+    #[test]
+    fn clean_self_mention_mention_only() {
+        let result = clean_self_mention("@alice", "alice");
+        assert_eq!(result, "");
+    }
+
+    // --- detect_screen_name ---
+
+    #[test]
+    fn detect_screen_name_finds_most_frequent_self_reply() {
+        let mut tweets = HashMap::new();
+        // Parent tweet by alice
+        tweets.insert(
+            "1".to_string(),
+            RawTweet {
+                id_str: "1".into(),
+                full_text: "original tweet".into(),
+                created_at: "Mon Jan 01 00:00:00 +0000 2024".into(),
+                in_reply_to_status_id_str: None,
+                in_reply_to_screen_name: None,
+            },
+        );
+        // Self-reply to tweet 1
+        tweets.insert(
+            "2".to_string(),
+            RawTweet {
+                id_str: "2".into(),
+                full_text: "@alice continuation".into(),
+                created_at: "Mon Jan 01 00:01:00 +0000 2024".into(),
+                in_reply_to_status_id_str: Some("1".into()),
+                in_reply_to_screen_name: Some("alice".into()),
+            },
+        );
+        // Another self-reply
+        tweets.insert(
+            "3".to_string(),
+            RawTweet {
+                id_str: "3".into(),
+                full_text: "@alice more".into(),
+                created_at: "Mon Jan 01 00:02:00 +0000 2024".into(),
+                in_reply_to_status_id_str: Some("1".into()),
+                in_reply_to_screen_name: Some("alice".into()),
+            },
+        );
+        // Reply to someone else (parent not in archive)
+        tweets.insert(
+            "4".to_string(),
+            RawTweet {
+                id_str: "4".into(),
+                full_text: "@bob reply".into(),
+                created_at: "Mon Jan 01 00:03:00 +0000 2024".into(),
+                in_reply_to_status_id_str: Some("999".into()),
+                in_reply_to_screen_name: Some("bob".into()),
+            },
+        );
+
+        assert_eq!(detect_screen_name(&tweets), "alice");
+    }
+
+    #[test]
+    fn detect_screen_name_defaults_to_unknown() {
+        let tweets = HashMap::new();
+        assert_eq!(detect_screen_name(&tweets), "unknown");
+    }
+
+    #[test]
+    fn detect_screen_name_ignores_replies_to_missing_parents() {
+        let mut tweets = HashMap::new();
+        // Reply whose parent is not in the archive
+        tweets.insert(
+            "1".to_string(),
+            RawTweet {
+                id_str: "1".into(),
+                full_text: "@alice thread".into(),
+                created_at: "Mon Jan 01 00:00:00 +0000 2024".into(),
+                in_reply_to_status_id_str: Some("999".into()),
+                in_reply_to_screen_name: Some("alice".into()),
+            },
+        );
+        // No parent in archive → can't detect
+        assert_eq!(detect_screen_name(&tweets), "unknown");
+    }
+
+    // --- parse_twitter_date ---
+
+    #[test]
+    fn parse_twitter_date_valid() {
+        let dt = parse_twitter_date("Wed Jan 21 22:46:55 +0000 2026");
+        assert_eq!(dt.format("%Y-%m-%d").to_string(), "2026-01-21");
+        assert_eq!(dt.format("%H:%M:%S").to_string(), "22:46:55");
+    }
+
+    #[test]
+    fn parse_twitter_date_invalid_returns_now() {
+        // Invalid date shouldn't panic, should return something
+        let dt = parse_twitter_date("not a date");
+        // Just check it doesn't panic and returns a DateTime
+        assert!(dt.timestamp() > 0);
+    }
+
+    // --- parse_tweets full integration ---
+
+    fn write_tweets_js(dir: &std::path::Path, tweets: &[serde_json::Value]) -> String {
+        let path = dir.join("tweets.js");
+        let json = serde_json::to_string(tweets).unwrap();
+        let content = format!("window.YTD.tweets.part0 = {}", json);
+        std::fs::write(&path, content).unwrap();
+        path.to_string_lossy().to_string()
+    }
+
+    fn make_tweet(
+        id: &str,
+        text: &str,
+        date: &str,
+        reply_to_id: Option<&str>,
+        reply_to_name: Option<&str>,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "tweet": {
+                "id_str": id,
+                "full_text": text,
+                "created_at": date,
+                "in_reply_to_status_id_str": reply_to_id,
+                "in_reply_to_screen_name": reply_to_name
+            }
+        })
+    }
+
+    #[test]
+    fn parse_tweets_standalone() {
+        let dir = tempfile::tempdir().unwrap();
+        let tweets = vec![
+            make_tweet(
+                "1",
+                "standalone tweet",
+                "Mon Jan 01 10:00:00 +0000 2024",
+                None,
+                None,
+            ),
+            make_tweet(
+                "2",
+                "another tweet",
+                "Mon Jan 01 11:00:00 +0000 2024",
+                None,
+                None,
+            ),
+        ];
+        let path = write_tweets_js(dir.path(), &tweets);
+        let records = parse_tweets(&path).unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].content, "standalone tweet");
+        assert_eq!(records[1].content, "another tweet");
+        // Sorted by timestamp
+        assert!(records[0].timestamp < records[1].timestamp);
+    }
+
+    #[test]
+    fn parse_tweets_filters_retweets() {
+        let dir = tempfile::tempdir().unwrap();
+        let tweets = vec![
+            make_tweet(
+                "1",
+                "normal tweet",
+                "Mon Jan 01 10:00:00 +0000 2024",
+                None,
+                None,
+            ),
+            make_tweet(
+                "2",
+                "RT @someone: retweeted content",
+                "Mon Jan 01 11:00:00 +0000 2024",
+                None,
+                None,
+            ),
+        ];
+        let path = write_tweets_js(dir.path(), &tweets);
+        let records = parse_tweets(&path).unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].content, "normal tweet");
+    }
+
+    #[test]
+    fn parse_tweets_filters_replies_to_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let tweets = vec![
+            make_tweet(
+                "1",
+                "my tweet",
+                "Mon Jan 01 10:00:00 +0000 2024",
+                None,
+                None,
+            ),
+            make_tweet(
+                "2",
+                "@other person reply",
+                "Mon Jan 01 11:00:00 +0000 2024",
+                Some("999"),
+                Some("other"),
+            ),
+        ];
+        let path = write_tweets_js(dir.path(), &tweets);
+        let records = parse_tweets(&path).unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].id, "1");
+    }
+
+    #[test]
+    fn parse_tweets_composes_self_threads() {
+        let dir = tempfile::tempdir().unwrap();
+        let tweets = vec![
+            make_tweet(
+                "1",
+                "thread start",
+                "Mon Jan 01 10:00:00 +0000 2024",
+                None,
+                None,
+            ),
+            make_tweet(
+                "2",
+                "@alice thread continuation",
+                "Mon Jan 01 10:01:00 +0000 2024",
+                Some("1"),
+                Some("alice"),
+            ),
+            make_tweet(
+                "3",
+                "@alice thread end",
+                "Mon Jan 01 10:02:00 +0000 2024",
+                Some("2"),
+                Some("alice"),
+            ),
+        ];
+        let path = write_tweets_js(dir.path(), &tweets);
+        let records = parse_tweets(&path).unwrap();
+        assert_eq!(records.len(), 1);
+        // Thread composed into single record, @mentions stripped from continuations
+        assert!(records[0].content.contains("thread start"));
+        assert!(records[0].content.contains("thread continuation"));
+        assert!(records[0].content.contains("thread end"));
+        // Self-mentions should be cleaned
+        assert!(!records[0].content.contains("@alice"));
+        // Parts joined with double newline
+        assert!(records[0].content.contains("\n\n"));
+    }
+
+    #[test]
+    fn parse_tweets_orphaned_self_reply_becomes_standalone() {
+        let dir = tempfile::tempdir().unwrap();
+        let tweets = vec![
+            make_tweet(
+                "1",
+                "first tweet",
+                "Mon Jan 01 10:00:00 +0000 2024",
+                None,
+                None,
+            ),
+            // Self-reply with parent "999" not in archive, plus self-reply to existing "1"
+            // to allow screen_name detection
+            make_tweet(
+                "2",
+                "@alice continuation",
+                "Mon Jan 01 10:01:00 +0000 2024",
+                Some("1"),
+                Some("alice"),
+            ),
+            make_tweet(
+                "3",
+                "@alice orphaned self-reply",
+                "Mon Jan 01 10:02:00 +0000 2024",
+                Some("999"),
+                Some("alice"),
+            ),
+        ];
+        let path = write_tweets_js(dir.path(), &tweets);
+        let records = parse_tweets(&path).unwrap();
+        // Should have 2 records: the thread (1+2) and the orphaned self-reply (3)
+        assert_eq!(records.len(), 2);
+    }
+
+    #[test]
+    fn parse_tweets_empty_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_tweets_js(dir.path(), &[]);
+        let records = parse_tweets(&path).unwrap();
+        assert!(records.is_empty());
+    }
+
+    #[test]
+    fn parse_tweets_chronological_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let tweets = vec![
+            make_tweet(
+                "2",
+                "later tweet",
+                "Tue Jan 02 10:00:00 +0000 2024",
+                None,
+                None,
+            ),
+            make_tweet(
+                "1",
+                "earlier tweet",
+                "Mon Jan 01 10:00:00 +0000 2024",
+                None,
+                None,
+            ),
+        ];
+        let path = write_tweets_js(dir.path(), &tweets);
+        let records = parse_tweets(&path).unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].id, "1");
+        assert_eq!(records[1].id, "2");
+    }
+
+    // --- print_cost_estimate ---
+
+    #[test]
+    fn print_cost_estimate_does_not_panic() {
+        // Just ensure it doesn't panic for various inputs
+        print_cost_estimate(0);
+        print_cost_estimate(1);
+        print_cost_estimate(100);
+    }
 }

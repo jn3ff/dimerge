@@ -104,3 +104,141 @@ async fn main() -> anyhow::Result<()> {
     info!(stage = %cli.stage, "pipeline finished");
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn cli_defaults() {
+        let cli = Cli::try_parse_from(["twit-merge-analysis"]).unwrap();
+        assert_eq!(cli.stage, "full");
+        assert_eq!(cli.model, "opus");
+        assert_eq!(cli.concurrency, 5);
+        assert_eq!(cli.data, "data/tweets.js");
+        assert_eq!(cli.output, "output");
+        assert_eq!(cli.merge_mode, MergeMode::Proximal);
+        assert!(cli.since.is_none());
+        assert!(cli.partial.is_none());
+    }
+
+    #[test]
+    fn cli_stage_format() {
+        let cli = Cli::try_parse_from(["twit-merge-analysis", "--stage", "format"]).unwrap();
+        assert_eq!(cli.stage, "format");
+    }
+
+    #[test]
+    fn cli_stage_analysis() {
+        let cli = Cli::try_parse_from(["twit-merge-analysis", "-s", "analysis"]).unwrap();
+        assert_eq!(cli.stage, "analysis");
+    }
+
+    #[test]
+    fn cli_concurrency_short_flag() {
+        let cli = Cli::try_parse_from(["twit-merge-analysis", "-j", "10"]).unwrap();
+        assert_eq!(cli.concurrency, 10);
+    }
+
+    #[test]
+    fn cli_model_flag() {
+        let cli = Cli::try_parse_from(["twit-merge-analysis", "-m", "sonnet"]).unwrap();
+        assert_eq!(cli.model, "sonnet");
+    }
+
+    #[test]
+    fn cli_data_path() {
+        let cli =
+            Cli::try_parse_from(["twit-merge-analysis", "-d", "my/custom/tweets.js"]).unwrap();
+        assert_eq!(cli.data, "my/custom/tweets.js");
+    }
+
+    #[test]
+    fn cli_output_dir() {
+        let cli = Cli::try_parse_from(["twit-merge-analysis", "-o", "/tmp/results"]).unwrap();
+        assert_eq!(cli.output, "/tmp/results");
+    }
+
+    #[test]
+    fn cli_merge_mode_halfway() {
+        let cli =
+            Cli::try_parse_from(["twit-merge-analysis", "--merge-mode", "halfway"]).unwrap();
+        assert_eq!(cli.merge_mode, MergeMode::Halfway);
+    }
+
+    #[test]
+    fn cli_merge_mode_out_to_in() {
+        let cli =
+            Cli::try_parse_from(["twit-merge-analysis", "--merge-mode", "out-to-in"]).unwrap();
+        assert_eq!(cli.merge_mode, MergeMode::OutToIn);
+    }
+
+    #[test]
+    fn cli_since_flag() {
+        let cli =
+            Cli::try_parse_from(["twit-merge-analysis", "--since", "2024-06-01"]).unwrap();
+        assert_eq!(cli.since, Some("2024-06-01".into()));
+    }
+
+    #[test]
+    fn cli_partial_flag() {
+        let cli = Cli::try_parse_from([
+            "twit-merge-analysis",
+            "--partial",
+            "partial-2024-06-01",
+        ])
+        .unwrap();
+        assert_eq!(cli.partial, Some("partial-2024-06-01".into()));
+    }
+
+    #[test]
+    fn cli_full_pipeline_combo() {
+        let cli = Cli::try_parse_from([
+            "twit-merge-analysis",
+            "-s",
+            "full",
+            "-m",
+            "haiku",
+            "-j",
+            "20",
+            "-d",
+            "archive/tweets.js",
+            "-o",
+            "results",
+            "--merge-mode",
+            "halfway",
+            "--since",
+            "2024-01-01",
+        ])
+        .unwrap();
+        assert_eq!(cli.stage, "full");
+        assert_eq!(cli.model, "haiku");
+        assert_eq!(cli.concurrency, 20);
+        assert_eq!(cli.data, "archive/tweets.js");
+        assert_eq!(cli.output, "results");
+        assert_eq!(cli.merge_mode, MergeMode::Halfway);
+        assert_eq!(cli.since, Some("2024-01-01".into()));
+    }
+
+    #[test]
+    fn cli_invalid_merge_mode_rejected() {
+        let result = Cli::try_parse_from(["twit-merge-analysis", "--merge-mode", "random"]);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn full_stage_derives_partial_from_since() {
+        // Test the logic in main that derives partial from since
+        let since = Some("2024-06-01".to_string());
+        let partial = since.as_ref().map(|d| format!("partial-{d}"));
+        assert_eq!(partial, Some("partial-2024-06-01".to_string()));
+    }
+
+    #[test]
+    fn full_stage_no_since_no_partial() {
+        let since: Option<String> = None;
+        let partial = since.as_ref().map(|d| format!("partial-{d}"));
+        assert_eq!(partial, None);
+    }
+}

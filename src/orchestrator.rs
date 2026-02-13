@@ -650,3 +650,220 @@ fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
         .with_context(|| format!("Failed to rename {} → {}", tmp_path.display(), path.display()))?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::Classification;
+
+    // --- Pipeline path helpers ---
+
+    #[test]
+    fn pipeline_path_helpers() {
+        let p = Pipeline::new("opus", 5, "data/tweets.js", "output");
+        assert_eq!(p.formatted_path(), PathBuf::from("output/formatted.json"));
+        assert_eq!(p.analyzed_dir(), PathBuf::from("output/analyzed"));
+        assert_eq!(p.extracted_dir(), PathBuf::from("output/extracted"));
+        assert_eq!(p.tree_path(), PathBuf::from("output/tree.json"));
+    }
+
+    #[test]
+    fn pipeline_path_helpers_custom_dir() {
+        let p = Pipeline::new("sonnet", 10, "other/tweets.js", "/tmp/results");
+        assert_eq!(
+            p.formatted_path(),
+            PathBuf::from("/tmp/results/formatted.json")
+        );
+        assert_eq!(p.analyzed_dir(), PathBuf::from("/tmp/results/analyzed"));
+        assert_eq!(p.extracted_dir(), PathBuf::from("/tmp/results/extracted"));
+        assert_eq!(p.tree_path(), PathBuf::from("/tmp/results/tree.json"));
+    }
+
+    #[test]
+    fn pipeline_new_stores_fields() {
+        let p = Pipeline::new("haiku", 3, "my/data.js", "my/output");
+        assert_eq!(p.llm.model, "haiku");
+        assert_eq!(p.data_path, "my/data.js");
+        assert_eq!(p.output_dir, "my/output");
+    }
+
+    // --- atomic_write ---
+
+    #[test]
+    fn atomic_write_creates_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.json");
+        atomic_write(&path, b"hello").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "hello");
+        // tmp file should not remain
+        assert!(!dir.path().join("test.json.tmp").exists());
+    }
+
+    #[test]
+    fn atomic_write_overwrites_existing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.json");
+        atomic_write(&path, b"first").unwrap();
+        atomic_write(&path, b"second").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "second");
+    }
+
+    #[test]
+    fn atomic_write_empty_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("empty.json");
+        atomic_write(&path, b"").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
+    }
+
+    // --- load_analyzed_records ---
+
+    fn write_analyzed_record(dir: &std::path::Path, record: &AnalyzedRecord) {
+        let json = serde_json::to_string_pretty(record).unwrap();
+        let path = dir.join(format!("{}.json", record.id));
+        std::fs::write(path, json).unwrap();
+    }
+
+    fn make_analyzed(id: &str, ts: &str, meaningful: bool) -> AnalyzedRecord {
+        AnalyzedRecord {
+            id: id.into(),
+            content: format!("content-{id}"),
+            timestamp: ts.into(),
+            initial_class: Classification::Good,
+            pov_good: "good".into(),
+            pov_bad: "bad".into(),
+            pov_synthesis: format!("synthesis-{id}"),
+            determined_meaningful: meaningful,
+        }
+    }
+
+    #[test]
+    fn load_analyzed_records_loads_and_sorts() {
+        let dir = tempfile::tempdir().unwrap();
+        let r1 = make_analyzed("a", "2024-06-01T00:00:00Z", true);
+        let r2 = make_analyzed("b", "2024-01-01T00:00:00Z", true);
+        let r3 = make_analyzed("c", "2024-03-15T00:00:00Z", false);
+        write_analyzed_record(dir.path(), &r1);
+        write_analyzed_record(dir.path(), &r2);
+        write_analyzed_record(dir.path(), &r3);
+
+        let records = load_analyzed_records(dir.path()).unwrap();
+        assert_eq!(records.len(), 3);
+        // Should be sorted by timestamp
+        assert_eq!(records[0].id, "b"); // Jan
+        assert_eq!(records[1].id, "c"); // Mar
+        assert_eq!(records[2].id, "a"); // Jun
+    }
+
+    #[test]
+    fn load_analyzed_records_ignores_non_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let r1 = make_analyzed("a", "2024-01-01T00:00:00Z", true);
+        write_analyzed_record(dir.path(), &r1);
+        // Write a non-json file
+        std::fs::write(dir.path().join("notes.txt"), "not json").unwrap();
+
+        let records = load_analyzed_records(dir.path()).unwrap();
+        assert_eq!(records.len(), 1);
+    }
+
+    #[test]
+    fn load_analyzed_records_empty_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let records = load_analyzed_records(dir.path()).unwrap();
+        assert!(records.is_empty());
+    }
+
+    // --- load_extracted_records ---
+
+    fn write_extracted_record(dir: &std::path::Path, record: &ExtractedRecord) {
+        let json = serde_json::to_string_pretty(record).unwrap();
+        let path = dir.join(format!("{}.json", record.id));
+        std::fs::write(path, json).unwrap();
+    }
+
+    fn make_extracted(id: &str, ts: &str) -> ExtractedRecord {
+        ExtractedRecord {
+            id: id.into(),
+            content: format!("content-{id}"),
+            timestamp: ts.into(),
+            initial_class: Classification::Good,
+            pov_good: "good".into(),
+            pov_bad: "bad".into(),
+            pov_synthesis: format!("synthesis-{id}"),
+            pov_synthesis_cleaned: format!("cleaned-{id}"),
+            determined_meaningful: true,
+        }
+    }
+
+    #[test]
+    fn load_extracted_records_loads_and_sorts() {
+        let dir = tempfile::tempdir().unwrap();
+        let r1 = make_extracted("x", "2024-12-01T00:00:00Z");
+        let r2 = make_extracted("y", "2024-02-01T00:00:00Z");
+        write_extracted_record(dir.path(), &r1);
+        write_extracted_record(dir.path(), &r2);
+
+        let records = load_extracted_records(dir.path()).unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].id, "y"); // Feb first
+        assert_eq!(records[1].id, "x"); // Dec second
+    }
+
+    #[test]
+    fn load_extracted_records_empty_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let records = load_extracted_records(dir.path()).unwrap();
+        assert!(records.is_empty());
+    }
+
+    // --- run_format integration ---
+
+    #[test]
+    fn run_format_writes_formatted_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+
+        // Create a minimal tweets.js
+        let tweets = serde_json::json!([
+            {
+                "tweet": {
+                    "id_str": "1",
+                    "full_text": "hello world",
+                    "created_at": "Mon Jan 01 10:00:00 +0000 2024",
+                    "in_reply_to_status_id_str": null,
+                    "in_reply_to_screen_name": null
+                }
+            }
+        ]);
+        let tweets_path = data_dir.join("tweets.js");
+        std::fs::write(
+            &tweets_path,
+            format!(
+                "window.YTD.tweets.part0 = {}",
+                serde_json::to_string(&tweets).unwrap()
+            ),
+        )
+        .unwrap();
+
+        let output_dir = dir.path().join("output");
+        let pipeline = Pipeline::new(
+            "opus",
+            5,
+            tweets_path.to_str().unwrap(),
+            output_dir.to_str().unwrap(),
+        );
+
+        let records = pipeline.run_format().unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].content, "hello world");
+
+        // Check that formatted.json was written
+        let formatted_path = output_dir.join("formatted.json");
+        assert!(formatted_path.exists());
+        let written: Vec<FormattedRecord> =
+            serde_json::from_str(&std::fs::read_to_string(formatted_path).unwrap()).unwrap();
+        assert_eq!(written.len(), 1);
+    }
+}

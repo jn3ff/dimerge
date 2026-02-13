@@ -324,6 +324,8 @@ mod tests {
         (0..n).map(|i| format!("n{}", i)).collect()
     }
 
+    // --- Pairing strategy tests (original) ---
+
     #[test]
     fn proximal_even() {
         let level = ids(6);
@@ -411,5 +413,501 @@ mod tests {
             ]
         );
         assert_eq!(bye, Some("n2".into()));
+    }
+
+    // --- Pairing edge cases ---
+
+    #[test]
+    fn proximal_two_items() {
+        let level = ids(2);
+        let (pairs, bye) = pair_proximal(&level);
+        assert_eq!(pairs, vec![("n0".into(), "n1".into())]);
+        assert_eq!(bye, None);
+    }
+
+    #[test]
+    fn proximal_single_item() {
+        let level = ids(1);
+        let (pairs, bye) = pair_proximal(&level);
+        assert!(pairs.is_empty());
+        assert_eq!(bye, Some("n0".into()));
+    }
+
+    #[test]
+    fn halfway_two_items() {
+        let level = ids(2);
+        let (pairs, bye) = pair_halfway(&level);
+        assert_eq!(pairs, vec![("n0".into(), "n1".into())]);
+        assert_eq!(bye, None);
+    }
+
+    #[test]
+    fn out_to_in_two_items() {
+        let level = ids(2);
+        let (pairs, bye) = pair_out_to_in(&level);
+        assert_eq!(pairs, vec![("n0".into(), "n1".into())]);
+        assert_eq!(bye, None);
+    }
+
+    // --- from_analyzed ---
+
+    fn make_analyzed(id: &str, meaningful: bool) -> AnalyzedRecord {
+        AnalyzedRecord {
+            id: id.into(),
+            content: format!("content-{id}"),
+            timestamp: format!("2024-01-0{id}T00:00:00Z"),
+            initial_class: crate::types::Classification::Good,
+            pov_good: "good".into(),
+            pov_bad: "bad".into(),
+            pov_synthesis: format!("synthesis-{id}"),
+            determined_meaningful: meaningful,
+        }
+    }
+
+    fn make_extracted(id: &str) -> ExtractedRecord {
+        ExtractedRecord {
+            id: id.into(),
+            content: format!("content-{id}"),
+            timestamp: format!("2024-01-0{id}T00:00:00Z"),
+            initial_class: crate::types::Classification::Good,
+            pov_good: "good".into(),
+            pov_bad: "bad".into(),
+            pov_synthesis: format!("synthesis-{id}"),
+            pov_synthesis_cleaned: format!("cleaned-{id}"),
+            determined_meaningful: true,
+        }
+    }
+
+    #[test]
+    fn from_analyzed_filters_non_meaningful() {
+        let records = vec![
+            make_analyzed("1", true),
+            make_analyzed("2", false),
+            make_analyzed("3", true),
+        ];
+        let tree = MergeTree::from_analyzed(&records);
+        assert_eq!(tree.leaf_order.len(), 2);
+        assert_eq!(tree.current_level.len(), 2);
+        assert!(tree.root.is_none());
+        // Verify all leaf nodes exist with correct synthesis
+        for leaf_id in &tree.leaf_order {
+            let node = tree.nodes.get(leaf_id).unwrap();
+            match node {
+                TreeNode::Leaf { synthesis, .. } => {
+                    assert!(synthesis.starts_with("synthesis-"));
+                }
+                _ => panic!("expected Leaf"),
+            }
+        }
+    }
+
+    #[test]
+    fn from_analyzed_all_non_meaningful() {
+        let records = vec![make_analyzed("1", false), make_analyzed("2", false)];
+        let tree = MergeTree::from_analyzed(&records);
+        assert!(tree.leaf_order.is_empty());
+        assert!(tree.current_level.is_empty());
+    }
+
+    #[test]
+    fn from_analyzed_empty() {
+        let tree = MergeTree::from_analyzed(&[]);
+        assert!(tree.leaf_order.is_empty());
+        assert!(tree.nodes.is_empty());
+    }
+
+    // --- from_extracted ---
+
+    #[test]
+    fn from_extracted_uses_cleaned_synthesis() {
+        let records = vec![make_extracted("1"), make_extracted("2")];
+        let tree = MergeTree::from_extracted(&records);
+        assert_eq!(tree.leaf_order.len(), 2);
+        // Verify synthesis is the cleaned version
+        for leaf_id in &tree.leaf_order {
+            let node = tree.nodes.get(leaf_id).unwrap();
+            match node {
+                TreeNode::Leaf { synthesis, .. } => {
+                    assert!(synthesis.starts_with("cleaned-"));
+                }
+                _ => panic!("expected Leaf"),
+            }
+        }
+    }
+
+    #[test]
+    fn from_extracted_empty() {
+        let tree = MergeTree::from_extracted(&[]);
+        assert!(tree.leaf_order.is_empty());
+    }
+
+    // --- record_merge ---
+
+    #[test]
+    fn record_merge_creates_merge_node() {
+        let records = vec![make_analyzed("1", true), make_analyzed("2", true)];
+        let mut tree = MergeTree::from_analyzed(&records);
+        let left_id = tree.leaf_order[0].clone();
+        let right_id = tree.leaf_order[1].clone();
+
+        let merge_id = tree.record_merge(&left_id, &right_id, "merged synthesis".into());
+        assert!(tree.nodes.contains_key(&merge_id));
+
+        match tree.nodes.get(&merge_id).unwrap() {
+            TreeNode::Merge {
+                left,
+                right,
+                synthesis,
+                ..
+            } => {
+                assert_eq!(left, &left_id);
+                assert_eq!(right, &right_id);
+                assert_eq!(synthesis, "merged synthesis");
+            }
+            _ => panic!("expected Merge node"),
+        }
+    }
+
+    // --- finish_round ---
+
+    #[test]
+    fn finish_round_updates_current_level() {
+        let records = vec![
+            make_analyzed("1", true),
+            make_analyzed("2", true),
+            make_analyzed("3", true),
+            make_analyzed("4", true),
+        ];
+        let mut tree = MergeTree::from_analyzed(&records);
+        assert_eq!(tree.current_level.len(), 4);
+        assert!(!tree.is_complete());
+
+        // Simulate a round of merges
+        let l0 = tree.leaf_order[0].clone();
+        let l1 = tree.leaf_order[1].clone();
+        let l2 = tree.leaf_order[2].clone();
+        let l3 = tree.leaf_order[3].clone();
+
+        let m1 = tree.record_merge(&l0, &l1, "merge-1".into());
+        let m2 = tree.record_merge(&l2, &l3, "merge-2".into());
+
+        tree.finish_round(vec![m1.clone(), m2.clone()], None);
+        assert_eq!(tree.current_level.len(), 2);
+        assert_eq!(tree.current_level, vec![m1, m2]);
+        assert!(!tree.is_complete());
+    }
+
+    #[test]
+    fn finish_round_with_bye() {
+        let records = vec![
+            make_analyzed("1", true),
+            make_analyzed("2", true),
+            make_analyzed("3", true),
+        ];
+        let mut tree = MergeTree::from_analyzed(&records);
+        let l0 = tree.leaf_order[0].clone();
+        let l1 = tree.leaf_order[1].clone();
+        let l2 = tree.leaf_order[2].clone();
+
+        let m1 = tree.record_merge(&l0, &l1, "merge-1".into());
+        tree.finish_round(vec![m1.clone()], Some(l2.clone()));
+        assert_eq!(tree.current_level.len(), 2);
+        assert_eq!(tree.current_level, vec![m1, l2]);
+    }
+
+    #[test]
+    fn finish_round_sets_root_when_single() {
+        let records = vec![make_analyzed("1", true), make_analyzed("2", true)];
+        let mut tree = MergeTree::from_analyzed(&records);
+        let l0 = tree.leaf_order[0].clone();
+        let l1 = tree.leaf_order[1].clone();
+
+        let m1 = tree.record_merge(&l0, &l1, "final synthesis".into());
+        tree.finish_round(vec![m1.clone()], None);
+
+        assert!(tree.is_complete());
+        assert_eq!(tree.root, Some(m1));
+        assert_eq!(tree.root_synthesis(), Some("final synthesis"));
+    }
+
+    // --- is_complete ---
+
+    #[test]
+    fn is_complete_false_for_new_tree() {
+        let records = vec![make_analyzed("1", true), make_analyzed("2", true)];
+        let tree = MergeTree::from_analyzed(&records);
+        assert!(!tree.is_complete());
+    }
+
+    #[test]
+    fn is_complete_single_leaf() {
+        let records = vec![make_analyzed("1", true)];
+        let tree = MergeTree::from_analyzed(&records);
+        // Single leaf: current_level has 1, but root is None
+        assert!(!tree.is_complete());
+    }
+
+    // --- root_synthesis ---
+
+    #[test]
+    fn root_synthesis_none_when_incomplete() {
+        let records = vec![make_analyzed("1", true), make_analyzed("2", true)];
+        let tree = MergeTree::from_analyzed(&records);
+        assert_eq!(tree.root_synthesis(), None);
+    }
+
+    // --- take_round_pairs ---
+
+    #[test]
+    fn take_round_pairs_empty_returns_no_pairs() {
+        let tree = MergeTree::from_analyzed(&[]);
+        let (pairs, bye) = tree.take_round_pairs(MergeMode::Proximal);
+        assert!(pairs.is_empty());
+        assert!(bye.is_none());
+    }
+
+    #[test]
+    fn take_round_pairs_single_returns_bye() {
+        let records = vec![make_analyzed("1", true)];
+        let tree = MergeTree::from_analyzed(&records);
+        let (pairs, bye) = tree.take_round_pairs(MergeMode::Proximal);
+        assert!(pairs.is_empty());
+        assert!(bye.is_some());
+    }
+
+    #[test]
+    fn take_round_pairs_respects_mode() {
+        let records = vec![
+            make_analyzed("1", true),
+            make_analyzed("2", true),
+            make_analyzed("3", true),
+            make_analyzed("4", true),
+        ];
+        let tree = MergeTree::from_analyzed(&records);
+
+        // Proximal: (0,1), (2,3)
+        let (pairs_p, _) = tree.take_round_pairs(MergeMode::Proximal);
+        assert_eq!(pairs_p.len(), 2);
+        assert_eq!(pairs_p[0].0, tree.current_level[0]);
+        assert_eq!(pairs_p[0].1, tree.current_level[1]);
+
+        // Halfway: (0,2), (1,3)
+        let (pairs_h, _) = tree.take_round_pairs(MergeMode::Halfway);
+        assert_eq!(pairs_h.len(), 2);
+        assert_eq!(pairs_h[0].0, tree.current_level[0]);
+        assert_eq!(pairs_h[0].1, tree.current_level[2]);
+
+        // OutToIn: (0,3), (1,2)
+        let (pairs_o, _) = tree.take_round_pairs(MergeMode::OutToIn);
+        assert_eq!(pairs_o.len(), 2);
+        assert_eq!(pairs_o[0].0, tree.current_level[0]);
+        assert_eq!(pairs_o[0].1, tree.current_level[3]);
+    }
+
+    // --- rebuild_current_level ---
+
+    #[test]
+    fn rebuild_current_level_after_partial_merge() {
+        let records = vec![
+            make_analyzed("1", true),
+            make_analyzed("2", true),
+            make_analyzed("3", true),
+            make_analyzed("4", true),
+        ];
+        let mut tree = MergeTree::from_analyzed(&records);
+
+        // Merge first pair only
+        let l0 = tree.leaf_order[0].clone();
+        let l1 = tree.leaf_order[1].clone();
+        let l2 = tree.leaf_order[2].clone();
+        let l3 = tree.leaf_order[3].clone();
+        let m1 = tree.record_merge(&l0, &l1, "m1".into());
+        let m2 = tree.record_merge(&l2, &l3, "m2".into());
+        tree.finish_round(vec![m1.clone(), m2.clone()], None);
+
+        // Corrupt current_level to simulate a bad resume
+        tree.current_level = vec![];
+        tree.rebuild_current_level();
+
+        // Should reconstruct frontier: m1 and m2 (sorted by min leaf position)
+        assert_eq!(tree.current_level.len(), 2);
+        assert_eq!(tree.current_level[0], m1);
+        assert_eq!(tree.current_level[1], m2);
+    }
+
+    #[test]
+    fn rebuild_current_level_complete_tree() {
+        let records = vec![make_analyzed("1", true), make_analyzed("2", true)];
+        let mut tree = MergeTree::from_analyzed(&records);
+        let l0 = tree.leaf_order[0].clone();
+        let l1 = tree.leaf_order[1].clone();
+        let m = tree.record_merge(&l0, &l1, "root".into());
+        tree.finish_round(vec![m.clone()], None);
+
+        // Already complete — rebuild should be a no-op
+        tree.rebuild_current_level();
+        assert!(tree.is_complete());
+        assert_eq!(tree.root, Some(m));
+    }
+
+    #[test]
+    fn rebuild_preserves_chronological_order() {
+        let records = vec![
+            make_analyzed("1", true),
+            make_analyzed("2", true),
+            make_analyzed("3", true),
+            make_analyzed("4", true),
+            make_analyzed("5", true),
+            make_analyzed("6", true),
+        ];
+        let mut tree = MergeTree::from_analyzed(&records);
+        let leaves: Vec<String> = tree.leaf_order.clone();
+
+        // Merge (0,1) and (4,5), leaving (2) and (3) unmerged
+        let m1 = tree.record_merge(&leaves[0], &leaves[1], "m-01".into());
+        let m2 = tree.record_merge(&leaves[4], &leaves[5], "m-45".into());
+        tree.finish_round(vec![m1.clone(), m2.clone()], None);
+
+        // Now add a middle merge
+        let m3 = tree.record_merge(&leaves[2], &leaves[3], "m-23".into());
+
+        // Manually build a frontier state
+        tree.current_level = vec![];
+        tree.rebuild_current_level();
+
+        // Frontier should be m1 (leaves 0,1), m3 (leaves 2,3), m2 (leaves 4,5) — chronological
+        assert_eq!(tree.current_level.len(), 3);
+        assert_eq!(tree.current_level[0], m1);
+        assert_eq!(tree.current_level[1], m3);
+        assert_eq!(tree.current_level[2], m2);
+    }
+
+    // --- Full merge lifecycle ---
+
+    #[test]
+    fn full_merge_lifecycle_four_leaves() {
+        let records = vec![
+            make_analyzed("1", true),
+            make_analyzed("2", true),
+            make_analyzed("3", true),
+            make_analyzed("4", true),
+        ];
+        let mut tree = MergeTree::from_analyzed(&records);
+        assert_eq!(tree.leaf_order.len(), 4);
+        assert!(!tree.is_complete());
+
+        // Round 1: 4 → 2
+        let (pairs, bye) = tree.take_round_pairs(MergeMode::Proximal);
+        assert_eq!(pairs.len(), 2);
+        assert!(bye.is_none());
+
+        let mut merge_ids = Vec::new();
+        for (left, right) in &pairs {
+            let id = tree.record_merge(left, right, format!("merge({left},{right})"));
+            merge_ids.push(id);
+        }
+        tree.finish_round(merge_ids, bye);
+        assert_eq!(tree.current_level.len(), 2);
+        assert!(!tree.is_complete());
+
+        // Round 2: 2 → 1
+        let (pairs, bye) = tree.take_round_pairs(MergeMode::Proximal);
+        assert_eq!(pairs.len(), 1);
+        assert!(bye.is_none());
+
+        let mut merge_ids = Vec::new();
+        for (left, right) in &pairs {
+            let id = tree.record_merge(left, right, "final".into());
+            merge_ids.push(id);
+        }
+        tree.finish_round(merge_ids, bye);
+        assert!(tree.is_complete());
+        assert_eq!(tree.root_synthesis(), Some("final"));
+    }
+
+    #[test]
+    fn full_merge_lifecycle_five_leaves_with_bye() {
+        let records = vec![
+            make_analyzed("1", true),
+            make_analyzed("2", true),
+            make_analyzed("3", true),
+            make_analyzed("4", true),
+            make_analyzed("5", true),
+        ];
+        let mut tree = MergeTree::from_analyzed(&records);
+        assert_eq!(tree.leaf_order.len(), 5);
+
+        // Round 1: 5 → 3 (2 pairs + 1 bye)
+        let (pairs, bye) = tree.take_round_pairs(MergeMode::Proximal);
+        assert_eq!(pairs.len(), 2);
+        assert!(bye.is_some());
+
+        let mut merge_ids = Vec::new();
+        for (left, right) in &pairs {
+            let id = tree.record_merge(left, right, "r1".into());
+            merge_ids.push(id);
+        }
+        tree.finish_round(merge_ids, bye);
+        assert_eq!(tree.current_level.len(), 3);
+
+        // Round 2: 3 → 2 (1 pair + 1 bye)
+        let (pairs, bye) = tree.take_round_pairs(MergeMode::Proximal);
+        assert_eq!(pairs.len(), 1);
+        assert!(bye.is_some());
+
+        let mut merge_ids = Vec::new();
+        for (left, right) in &pairs {
+            let id = tree.record_merge(left, right, "r2".into());
+            merge_ids.push(id);
+        }
+        tree.finish_round(merge_ids, bye);
+        assert_eq!(tree.current_level.len(), 2);
+
+        // Round 3: 2 → 1
+        let (pairs, bye) = tree.take_round_pairs(MergeMode::Proximal);
+        assert_eq!(pairs.len(), 1);
+        assert!(bye.is_none());
+
+        let mut merge_ids = Vec::new();
+        for (left, right) in &pairs {
+            let id = tree.record_merge(left, right, "final".into());
+            merge_ids.push(id);
+        }
+        tree.finish_round(merge_ids, bye);
+        assert!(tree.is_complete());
+        assert_eq!(tree.root_synthesis(), Some("final"));
+    }
+
+    // --- Serde roundtrip for tree state ---
+
+    #[test]
+    fn tree_serde_roundtrip_preserves_state() {
+        let records = vec![
+            make_analyzed("1", true),
+            make_analyzed("2", true),
+            make_analyzed("3", true),
+        ];
+        let mut tree = MergeTree::from_analyzed(&records);
+
+        // Do one round
+        let (pairs, bye) = tree.take_round_pairs(MergeMode::Proximal);
+        let mut merge_ids = Vec::new();
+        for (left, right) in &pairs {
+            let id = tree.record_merge(left, right, "merged".into());
+            merge_ids.push(id);
+        }
+        tree.finish_round(merge_ids, bye);
+
+        // Serialize and deserialize
+        let json = serde_json::to_string_pretty(&tree).unwrap();
+        let mut restored: MergeTree = serde_json::from_str(&json).unwrap();
+
+        assert_eq!(restored.leaf_order.len(), tree.leaf_order.len());
+        assert_eq!(restored.nodes.len(), tree.nodes.len());
+        assert_eq!(restored.current_level.len(), tree.current_level.len());
+
+        // Rebuild should work on restored tree
+        restored.rebuild_current_level();
+        assert_eq!(restored.current_level.len(), tree.current_level.len());
     }
 }
